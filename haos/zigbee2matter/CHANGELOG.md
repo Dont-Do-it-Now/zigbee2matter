@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026.12.4.2
+- Expose illuminance and presence as separate Matter child sensor endpoints so Matter controllers can create individual device tiles.
+
 ## 2026.12.4.1
 - Preserve illuminance and presence values when a device exposing temperature and humidity is split into separate Matter sensor endpoints.
 

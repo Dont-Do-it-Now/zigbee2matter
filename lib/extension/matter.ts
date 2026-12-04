@@ -1038,20 +1038,27 @@ export default class Matter extends Extension {
         const source = this.matterSourceFor(device, endpoint, entry);
         const mapping = planEndpointMapping(source.exposes, {isPrimaryEndpoint: source.isPrimaryEndpoint});
         if (mapping.capabilities.temperature && mapping.capabilities.humidity) {
-            const stateFields = [...new Set(source.exposes.flatMap((expose) => (expose.name === undefined ? [] : [expose.name])))];
-            const sensorPart = (id: "temperature" | "humidity", label: string) => ({
-                id,
-                label,
-                stateFields: stateFields.filter((field) => field === id || (id === "temperature" && field !== "humidity")),
-                source: {
-                    ...source,
-                    exposes:
-                        id === "temperature"
-                            ? source.exposes.filter((expose) => expose.name !== "humidity")
-                            : source.exposes.filter((expose) => expose.name === "humidity"),
-                },
+            const sensorParts = (
+                [
+                    ["temperature", "Temperature"],
+                    ["humidity", "Humidity"],
+                    ["illuminance", "Illuminance"],
+                    ["occupancy", "Presence"],
+                ] as const
+            ).flatMap(([id, label]) => {
+                const expose = mapping.capabilities[id];
+                if (expose === undefined || expose.name === undefined) return [];
+
+                return [
+                    {
+                        id,
+                        label,
+                        stateFields: [expose.name],
+                        source: {...source, exposes: [expose]},
+                    },
+                ];
             });
-            return {...source, composed: [sensorPart("temperature", "Temperature"), sensorPart("humidity", "Humidity")]};
+            return {...source, composed: sensorParts};
         }
 
         return source;
