@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026.12.4.3
+- Add a Zigbee device-page button to rebuild and re-add that device's Matter endpoints.
+
 ## 2026.12.4.2
 - Expose illuminance and presence as separate Matter child sensor endpoints so Matter controllers can create individual device tiles.
 

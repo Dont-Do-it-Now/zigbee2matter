@@ -167,7 +167,7 @@ export default class Matter extends Extension {
     /** Per-endpoint write slots: while a write is in flight, newer values merge into `pending` (last-write-wins). */
     private readonly matterWrites = new Map<string, {pending?: Record<string, unknown>}>();
     /** Serializes create/remove/rebuild/relabel per device so rapid events cannot interleave. */
-    private readonly deviceOps = new Map<string, Promise<void>>();
+    private readonly deviceOps = new Map<string, Promise<unknown>>();
 
     constructor(
         zigbee: Zigbee,
@@ -837,14 +837,53 @@ export default class Matter extends Extension {
 
     // ---- Matter endpoint ----
 
-    private enqueueDeviceOp(device: Device, op: () => Promise<void>): Promise<void> {
-        const next = (this.deviceOps.get(device.ieeeAddr) ?? Promise.resolve()).then(op).catch(() => {});
+    private enqueueDeviceOp(device: Device, op: () => Promise<void>): Promise<void>;
+    private enqueueDeviceOp<T>(device: Device, op: () => Promise<T>, swallow: false): Promise<T>;
+    private enqueueDeviceOp<T>(device: Device, op: () => Promise<T>, swallow = true): Promise<T | void> {
+        const operation = (this.deviceOps.get(device.ieeeAddr) ?? Promise.resolve()).then(op);
+        const next = swallow ? operation.catch(() => {}) : operation;
         this.deviceOps.set(device.ieeeAddr, next);
         void next.then(() => {
             if (this.deviceOps.get(device.ieeeAddr) === next) this.deviceOps.delete(device.ieeeAddr);
         });
 
         return next;
+    }
+
+    /** Zigbee 장비의 Matter endpoint를 현재 expose 기준으로 강제 재생성한다. */
+    public readdMatterDevice(deviceId: string): Promise<{deviceId: string; endpoints: number}> {
+        const entity = this.zigbee.resolveEntity(deviceId);
+        if (!entity?.isDevice() || entity.zh.type === "Coordinator") throw new ApiError("NOT_FOUND", "Zigbee device not found");
+
+        return this.enqueueDeviceOp(
+            entity,
+            async () => {
+                const runtime = this.runtime.currentDynamicEndpointRuntime;
+                const registry = this.runtime.currentEndpointRegistry;
+                if (!this.identityReady || !runtime || !registry) throw new ApiError("SERVICE_UNAVAILABLE", "Matter is not ready");
+                if (entity.zh.interviewState !== InterviewState.Successful)
+                    throw new ApiError("CONFLICT", "The Zigbee device interview is not complete");
+
+                let endpoints = 0;
+                for (const endpoint of entity.zh.endpoints) {
+                    const key = deviceKeyOf(this.networkIdentity.networkId, entity.zh, endpoint, "matter");
+                    if (!key || this.isMatterEndpointExcluded(key)) continue;
+                    try {
+                        const entry = registry.get(key);
+                        if (entry === undefined) await runtime.create(key, true);
+                        else await runtime.rebuild(key);
+                        await this.recordPlanSignature(key);
+                        endpoints++;
+                    } catch (error) {
+                        if (!isUnmappable(error)) throw error;
+                    }
+                }
+                if (endpoints === 0) throw new ApiError("NOT_FOUND", "No Matter endpoint could be created for this device");
+
+                return {deviceId: entity.ieeeAddr, endpoints};
+            },
+            false,
+        );
     }
 
     private syncMatterEndpoints(device: Device, create: boolean): Promise<void> {

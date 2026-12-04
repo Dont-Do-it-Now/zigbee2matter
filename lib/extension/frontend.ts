@@ -154,11 +154,63 @@ function prepareFrontendIndex(index: string): string {
             replaceText(node);
         }
     };
+    const addMatterReaddButton = () => {
+        const route = `${location.pathname}${location.hash}`;
+        const match = route.match(/(?:#)?\\/device\\/([^/?#]+)/);
+        const existing = document.getElementById("z2m-matter-readd");
+        if (!match) {
+            existing?.parentElement?.remove();
+            return;
+        }
+        const deviceId = decodeURIComponent(match[1]);
+        if (existing?.dataset.deviceId === deviceId) return;
+        existing?.parentElement?.remove();
+        const target = document.querySelector("main .container-fluid") || document.querySelector("main");
+        if (!target) return;
+        const wrapper = document.createElement("div");
+        wrapper.className = "d-flex justify-content-end mb-3";
+        const button = document.createElement("button");
+        button.id = "z2m-matter-readd";
+        button.dataset.deviceId = deviceId;
+        button.type = "button";
+        button.className = "btn btn-outline-primary";
+        button.textContent = isKorean() ? "Matter에 다시 추가" : "Re-add to Matter";
+        button.addEventListener("click", async () => {
+            const korean = isKorean();
+            if (!window.confirm(korean ? "이 Zigbee 장비의 Matter endpoint를 다시 만들까요?" : "Rebuild this Zigbee device's Matter endpoints?")) return;
+            button.disabled = true;
+            button.textContent = korean ? "추가 중..." : "Adding...";
+            try {
+                const base = location.pathname.includes("/device/") ? location.pathname.split("/device/")[0] : location.pathname.replace(/\\/$/, "");
+                const token = new URLSearchParams(location.search).get("token");
+                const headers = {"Content-Type": "application/json"};
+                if (token) headers.Authorization = `Bearer ${token}`;
+                const response = await fetch(`${base}/matter-api/devices/${encodeURIComponent(deviceId)}/readd`, {
+                    method: "POST",
+                    headers,
+                    credentials: "same-origin",
+                });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(payload.error || (korean ? "Matter 재추가에 실패했습니다." : "Matter re-add failed."));
+                button.textContent = korean ? "Matter 재추가 완료" : "Matter re-added";
+            } catch (error) {
+                button.disabled = false;
+                button.textContent = korean ? "Matter에 다시 추가" : "Re-add to Matter";
+                window.alert(error instanceof Error ? error.message : String(error));
+            }
+        });
+        wrapper.append(button);
+        target.prepend(wrapper);
+    };
+    window.addEventListener("hashchange", addMatterReaddButton);
     new MutationObserver((mutations) => {
-        if (mutations.some((mutation) => mutation.type === "childList")) update();
+        if (mutations.some((mutation) => mutation.type === "childList")) {
+            update();
+            addMatterReaddButton();
+        }
         else mutations.forEach((mutation) => (mutation.type === "attributes" ? replaceAttributes(mutation.target) : replaceText(mutation.target)));
     }).observe(document.documentElement, {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: attributes});
-    document.addEventListener("DOMContentLoaded", update, {once: true});
+    document.addEventListener("DOMContentLoaded", () => { update(); addMatterReaddButton(); }, {once: true});
 })();
 </script>`;
     return index.replaceAll("Zigbee2MQTT", "Zigbee2Matter").replace("</head>", `${FRONTEND_LANGUAGE_BOOTSTRAP}${productBootstrap}</head>`);
@@ -894,6 +946,21 @@ export class Frontend extends Extension {
         const runtime = matter.runtime;
         if (!runtime.matter.currentNode) {
             this.writeMatterError(response, 503, "NODE_NOT_STARTED", "The Matter node has not started yet. Check the settings and the start-up log.");
+            return;
+        }
+
+        const readdDevicePath = /^\/devices\/([^/]+)\/readd$/.exec(path);
+        if (request.method === "POST" && readdDevicePath) {
+            try {
+                const result = await matter.readdMatterDevice(decodeURIComponent(readdDevicePath[1]));
+                this.writeMatterJson(response, 200, {readded: true, ...result});
+            } catch (error) {
+                if (error instanceof ApiError) {
+                    this.writeMatterError(response, error.code === "NOT_FOUND" ? 404 : 409, error.code, error.message);
+                    return;
+                }
+                throw error;
+            }
             return;
         }
 
