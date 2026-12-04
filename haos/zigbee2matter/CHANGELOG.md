@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026.12.4.1
+- Preserve illuminance and presence values when a device exposing temperature and humidity is split into separate Matter sensor endpoints.
+
 ## 2026.11.27.10
 - Quick ON→OFF on sleepy end devices (e.g. TS0013): the next command is sent as soon as the device reports the previous one, instead of waiting up to 10s for its ZCL response, so the light follows the tile.
 
