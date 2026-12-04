@@ -852,7 +852,9 @@ export default class Matter extends Extension {
 
     /** Zigbee 장비의 Matter endpoint를 현재 expose 기준으로 강제 재생성한다. */
     public readdMatterDevice(deviceId: string): Promise<{deviceId: string; endpoints: number}> {
-        const entity = this.zigbee.resolveEntity(deviceId);
+        const entity =
+            this.zigbee.resolveEntity(deviceId) ??
+            [...this.zigbee.devicesIterator()].find((device) => device.ieeeAddr.toLowerCase() === deviceId.toLowerCase() || device.name === deviceId);
         if (!entity?.isDevice() || entity.zh.type === "Coordinator") throw new ApiError("NOT_FOUND", "Zigbee device not found");
 
         return this.enqueueDeviceOp(

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026.12.4.5
+- Resolve Matter re-add requests by the device IEEE address or friendly name.
+
 ## 2026.12.4.4
 - Fix the Matter re-add frontend script so the TypeScript and addon builds parse correctly.
 
