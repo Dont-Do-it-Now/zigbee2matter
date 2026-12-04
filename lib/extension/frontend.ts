@@ -155,7 +155,7 @@ function prepareFrontendIndex(index: string): string {
         }
     };
     const addMatterReaddButton = () => {
-        const route = `${location.pathname}${location.hash}`;
+        const route = location.pathname + location.hash;
         const match = route.match(/(?:#)?\\/device\\/([^/?#]+)/);
         const existing = document.getElementById("z2m-matter-readd");
         if (!match) {
@@ -184,8 +184,8 @@ function prepareFrontendIndex(index: string): string {
                 const base = location.pathname.includes("/device/") ? location.pathname.split("/device/")[0] : location.pathname.replace(/\\/$/, "");
                 const token = new URLSearchParams(location.search).get("token");
                 const headers = {"Content-Type": "application/json"};
-                if (token) headers.Authorization = `Bearer ${token}`;
-                const response = await fetch(`${base}/matter-api/devices/${encodeURIComponent(deviceId)}/readd`, {
+                if (token) headers.Authorization = "Bearer " + token;
+                const response = await fetch(base + "/matter-api/devices/" + encodeURIComponent(deviceId) + "/readd", {
                     method: "POST",
                     headers,
                     credentials: "same-origin",

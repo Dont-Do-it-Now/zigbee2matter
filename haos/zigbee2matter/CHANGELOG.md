@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026.12.4.4
+- Fix the Matter re-add frontend script so the TypeScript and addon builds parse correctly.
+
 ## 2026.12.4.3
 - Add a Zigbee device-page button to rebuild and re-add that device's Matter endpoints.
 
