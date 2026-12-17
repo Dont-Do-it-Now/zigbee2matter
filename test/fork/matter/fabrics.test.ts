@@ -16,16 +16,27 @@ describe("Matter SDK fabric lifecycle", () => {
             start: vi.fn(async () => {}),
             close: vi.fn(async () => {}),
             state: {commissioning: {fabrics}},
-            events: {commissioning: {fabricsChanged: {
-                on: (listener: (index: number, action: FabricChangeAction) => void) => listeners.add(listener),
-                off: (listener: (index: number, action: FabricChangeAction) => void) => listeners.delete(listener),
-            }}},
-            env: {get: () => ({maybeFor: ({fabricIndex}: {fabricIndex: number}) => fabrics[fabricIndex] && {
-                delete: async () => {
-                    delete fabrics[fabricIndex];
-                    emit(fabricIndex, "deleted");
+            events: {
+                commissioning: {
+                    fabricsChanged: {
+                        on: (listener: (index: number, action: FabricChangeAction) => void) => listeners.add(listener),
+                        off: (listener: (index: number, action: FabricChangeAction) => void) => listeners.delete(listener),
+                    },
                 },
-            }})},
+            },
+            env: {
+                get: () => ({
+                    maybeFor: ({fabricIndex}: {fabricIndex: number}) =>
+                        fabrics[fabricIndex] && {
+                            delete: () => {
+                                delete fabrics[fabricIndex];
+                                emit(fabricIndex, "deleted");
+
+                                return Promise.resolve();
+                            },
+                        },
+                }),
+            },
         };
         const runtime = new MatterSdkRuntime();
         // Inject the SDK boundary so no network or persistent credentials are needed.
@@ -48,14 +59,23 @@ describe("Matter SDK fabric lifecycle", () => {
         expect(await backend.removeFabric(1)).toBe(true);
         expect(backend.listFabrics().map((fabric) => fabric.fabricIndex)).toEqual([2]);
         expect(await backend.removeFabric(1)).toBe(false);
-        expect(changed.mock.calls).toEqual([[1, "added"], [2, "added"], [1, "deleted"]]);
+        expect(changed.mock.calls).toEqual([
+            [1, "added"],
+            [2, "added"],
+            [1, "deleted"],
+        ]);
         unsubscribe?.();
 
         await runtime.stop();
         const restarted = new MatterSdkRuntime();
         Object.assign(restarted, {node, protocol: {FabricManager: managerType}});
         await restarted.start();
-        expect(restarted.commissioningBackend().listFabrics().map((fabric) => fabric.fabricIndex)).toEqual([2]);
+        expect(
+            restarted
+                .commissioningBackend()
+                .listFabrics()
+                .map((fabric) => fabric.fabricIndex),
+        ).toEqual([2]);
         emit(2, "updated");
         expect(changed).toHaveBeenCalledTimes(3);
         await restarted.stop();

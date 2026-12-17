@@ -10,8 +10,24 @@ import {
 } from "../../../lib/matter/buttonMapping";
 import {mapCoverAction, mapCoverMovement, matterPercent100thsToZigbee, zigbeeToMatterPercent100ths} from "../../../lib/matter/coverMapping";
 import {EnergyAccumulator, isKnownElectricalUnit, toMatterElectrical, toWattHours, toWatts} from "../../../lib/matter/energyMapping";
-import {matterColorToZigbee, matterColorXyToZigbee, matterLevelToZigbee, zigbeeBrightnessToMatter, zigbeeColorToMatter, zigbeeColorXyToMatter} from "../../../lib/matter/lightingMapping";
-import {authorizeLockCommand, celsiusSetpointToMatter, matterSetpointToCelsius, matterSystemModeToZigbee, resolveLockOutcome, validateThermostatMode, zigbeeLockStateToMatter, zigbeeSystemModeToMatter} from "../../../lib/matter/lockThermostatMapping";
+import {
+    matterColorToZigbee,
+    matterColorXyToZigbee,
+    matterLevelToZigbee,
+    zigbeeBrightnessToMatter,
+    zigbeeColorToMatter,
+    zigbeeColorXyToMatter,
+} from "../../../lib/matter/lightingMapping";
+import {
+    authorizeLockCommand,
+    celsiusSetpointToMatter,
+    matterSetpointToCelsius,
+    matterSystemModeToZigbee,
+    resolveLockOutcome,
+    validateThermostatMode,
+    zigbeeLockStateToMatter,
+    zigbeeSystemModeToMatter,
+} from "../../../lib/matter/lockThermostatMapping";
 import {type MappingExpose, planEndpointMapping} from "../../../lib/matter/mappingRegistry";
 import {
     booleanSensorBySemantic,
@@ -232,7 +248,13 @@ describe("light, lock and thermostat conversions", () => {
     });
 
     it("maps thermostat modes and validates setpoint bounds", () => {
-        for (const [mode, value] of [["off", 0], ["auto", 1], ["cool", 3], ["heat", 4], ["emergency_heating", 5]] as const) {
+        for (const [mode, value] of [
+            ["off", 0],
+            ["auto", 1],
+            ["cool", 3],
+            ["heat", 4],
+            ["emergency_heating", 5],
+        ] as const) {
             expect(zigbeeSystemModeToMatter(mode)).toBe(value);
             expect(matterSystemModeToZigbee(value)).toBe(mode);
         }
