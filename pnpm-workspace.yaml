@@ -1,5 +1,8 @@
 verifyDepsBeforeRun: false
 
+overrides:
+  vite: ">=7.3.8"
+
 allowBuilds:
   "@serialport/bindings-cpp": true
   esbuild: true
