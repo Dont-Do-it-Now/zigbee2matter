@@ -10,6 +10,8 @@ import {
 } from "../../../lib/matter/buttonMapping";
 import {mapCoverAction, mapCoverMovement, matterPercent100thsToZigbee, zigbeeToMatterPercent100ths} from "../../../lib/matter/coverMapping";
 import {EnergyAccumulator, isKnownElectricalUnit, toMatterElectrical, toWattHours, toWatts} from "../../../lib/matter/energyMapping";
+import {matterColorToZigbee, matterColorXyToZigbee, matterLevelToZigbee, zigbeeBrightnessToMatter, zigbeeColorToMatter, zigbeeColorXyToMatter} from "../../../lib/matter/lightingMapping";
+import {authorizeLockCommand, celsiusSetpointToMatter, matterSetpointToCelsius, matterSystemModeToZigbee, resolveLockOutcome, validateThermostatMode, zigbeeLockStateToMatter, zigbeeSystemModeToMatter} from "../../../lib/matter/lockThermostatMapping";
 import {type MappingExpose, planEndpointMapping} from "../../../lib/matter/mappingRegistry";
 import {
     booleanSensorBySemantic,
@@ -198,10 +200,90 @@ describe("sensor mapping (occupancy/contact/temperature/humidity)", () => {
     });
 });
 
+describe("light, lock and thermostat conversions", () => {
+    it("preserves light on/off and brightness boundaries in both directions", () => {
+        expect(zigbeeBrightnessToMatter(0)).toEqual({level: 1, on: false});
+        expect(zigbeeBrightnessToMatter(254)).toEqual({level: 254, on: true});
+        expect(matterLevelToZigbee(1, false)).toBe(0);
+        expect(matterLevelToZigbee(254)).toBe(254);
+        expect(() => zigbeeBrightnessToMatter(255)).toThrow();
+        expect(() => matterLevelToZigbee(0)).toThrow();
+    });
+
+    it("converts color endpoints and rejects invalid color values", () => {
+        expect(zigbeeColorToMatter(360, 100)).toEqual({hue: 254, saturation: 254});
+        expect(matterColorToZigbee(254, 254)).toEqual({hue: 360, saturation: 100});
+        expect(zigbeeColorXyToMatter(0, 1)).toEqual({x: 0, y: 65535});
+        expect(matterColorXyToZigbee(0, 65535)).toEqual({x: 0, y: 1});
+        expect(() => zigbeeColorToMatter(361, 100)).toThrow();
+        expect(() => matterColorXyToZigbee(65536, 0)).toThrow();
+    });
+
+    it("reports lock authorization and observed outcomes without guessing", () => {
+        expect(authorizeLockCommand("unlock", true)).toBe("unlock");
+        expect(() => authorizeLockCommand("unlock", false)).toThrow();
+        expect(resolveLockOutcome(true)).toEqual({status: "confirmed", locked: true});
+        expect(resolveLockOutcome(undefined)).toEqual({status: "unknown"});
+        expect(resolveLockOutcome(true, true)).toEqual({status: "denied"});
+        expect(resolveLockOutcome(true, false, true)).toEqual({status: "timeout"});
+        expect(zigbeeLockStateToMatter("LOCKED")).toBe(1);
+        expect(zigbeeLockStateToMatter("UNLOCKED")).toBe(2);
+        expect(zigbeeLockStateToMatter("unknown")).toBeUndefined();
+    });
+
+    it("maps thermostat modes and validates setpoint bounds", () => {
+        for (const [mode, value] of [["off", 0], ["auto", 1], ["cool", 3], ["heat", 4], ["emergency_heating", 5]] as const) {
+            expect(zigbeeSystemModeToMatter(mode)).toBe(value);
+            expect(matterSystemModeToZigbee(value)).toBe(mode);
+        }
+        expect(zigbeeSystemModeToMatter("fan_only")).toBeUndefined();
+        expect(matterSystemModeToZigbee(2)).toBeUndefined();
+        expect(validateThermostatMode("heat", ["off", "heat"])).toBe("heat");
+        expect(() => validateThermostatMode("cool", ["off", "heat"])).toThrow();
+        expect(celsiusSetpointToMatter(21.5, 5, 30)).toEqual({known: true, value: 2150});
+        expect(matterSetpointToCelsius(2150, {min: 5, max: 30})).toBe(21.5);
+        expect(() => celsiusSetpointToMatter(31, 5, 30)).toThrow();
+        expect(() => matterSetpointToCelsius(400, {min: 5, max: 30})).toThrow();
+    });
+});
+
 describe("planEndpointMapping", () => {
     const temperature: MappingExpose = {type: "numeric", name: "temperature", unit: "°C", access: 1};
     const occupancy: MappingExpose = {type: "binary", name: "occupancy", access: 1};
     const power: MappingExpose = {type: "numeric", name: "power", unit: "W", access: 1};
+
+    it.each<[MappingExpose, string, string, string]>([
+        [{type: "light"}, "light", "light", "Light"],
+        [{type: "switch"}, "switch", "switch", "OnOffPlugInUnit"],
+        [{type: "cover"}, "cover", "cover", "WindowCovering"],
+        [{type: "lock"}, "lock", "lock", "DoorLock"],
+        [{type: "climate"}, "thermostat", "thermostat", "Thermostat"],
+        [{type: "enum", name: "action", values: ["single"]}, "button", "button", "GenericSwitch"],
+        [{type: "numeric", name: "temperature"}, "temperature", "temperature", "TemperatureSensor"],
+        [{type: "numeric", name: "humidity"}, "humidity", "humidity", "HumiditySensor"],
+        [{type: "binary", name: "contact"}, "contact", "contact", "ContactSensor"],
+        [{type: "binary", name: "presence"}, "occupancy", "presence", "OccupancySensor"],
+        [{type: "binary", name: "occupancy"}, "occupancy", "occupancy", "OccupancySensor"],
+        [{type: "numeric", name: "illuminance", unit: "lx"}, "illuminance", "illuminance", "LightSensor"],
+        [{type: "binary", name: "water_leak"}, "waterLeak", "water-leak", "WaterLeakDetector"],
+        [{type: "numeric", name: "power", unit: "W"}, "power", "power", "ElectricalMeter"],
+        [{type: "numeric", name: "energy", unit: "kWh"}, "energy", "energy", "ElectricalMeter"],
+        [{type: "numeric", name: "voltage", unit: "V"}, "voltage", "voltage", "ElectricalMeter"],
+        [{type: "numeric", name: "current", unit: "A"}, "current", "current", "ElectricalMeter"],
+    ])("maps $0 to the expected Matter device type", (expose, capability, ruleId, matterDeviceType) => {
+        const plan = planEndpointMapping([expose]);
+        expect(plan.capabilities).toHaveProperty(capability, expose);
+        expect(plan.mappings).toContainEqual({ruleId, matterDeviceType, exposeName: expose.name ?? expose.type, supported: true});
+    });
+
+    it("keeps contact and excludes water leak when both share an endpoint", () => {
+        const contact: MappingExpose = {type: "binary", name: "contact"};
+        const leak: MappingExpose = {type: "binary", name: "water_leak"};
+        const plan = planEndpointMapping([leak, contact]);
+        expect(plan.capabilities.contact).toBe(contact);
+        expect(plan.capabilities.waterLeak).toBeUndefined();
+        expect(plan.mappings.some((mapping) => mapping.ruleId === "water-leak")).toBe(false);
+    });
 
     it("maps occupancy and temperature on the primary endpoint", () => {
         const plan = planEndpointMapping([temperature, occupancy]);
