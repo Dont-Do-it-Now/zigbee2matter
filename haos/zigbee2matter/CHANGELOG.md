@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.12.4.6
+## 2026.12.17.1
 - Fix a Matter-bridged light turning back off right after being turned on, when its last-known brightness was the minimum level.
 
 ## 2026.12.4.5
