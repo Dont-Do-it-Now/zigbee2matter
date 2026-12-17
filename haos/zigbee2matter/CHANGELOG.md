@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026.12.4.6
+- Fix a Matter-bridged light turning back off right after being turned on, when its last-known brightness was the minimum level.
+
 ## 2026.12.4.5
 - Resolve Matter re-add requests by the device IEEE address or friendly name.
 

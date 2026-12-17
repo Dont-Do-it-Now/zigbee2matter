@@ -839,7 +839,7 @@ export class ZigbeeMatterEndpointFactory implements MatterEndpointFactory {
 
         events?.onOff?.onOff$Changed?.on((value) => command(() => ({state: value ? "ON" : "OFF"})));
         events?.levelControl?.currentLevel$Changed?.on((value) =>
-            command(() => ({brightness: matterLevelToZigbee(value), state: value > MATTER_LEVEL_MIN ? "ON" : "OFF"})),
+            command(() => ({brightness: matterLevelToZigbee(value), state: value >= MATTER_LEVEL_MIN ? "ON" : "OFF"})),
         );
         events?.colorControl?.colorTemperatureMireds$Changed?.on((value) => command(() => ({color_temp: validateColorTemperatureMireds(value)})));
         events?.colorControl?.currentHue$Changed?.on((hue) =>
