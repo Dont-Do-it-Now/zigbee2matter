@@ -85,7 +85,7 @@ jobs:
       contents: read
     env:
       UPSTREAM_BASE_SHA: 3c841fdfd66c92239921ef84fde8f039c64e1662
-      UPSTREAM_REF: main
+      UPSTREAM_REF: master
     steps:
       - uses: actions/checkout@v6
         with:
