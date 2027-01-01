@@ -171,13 +171,33 @@ class Zigbee2MatterHub:
         }
         async_dispatcher_send(self.hass, SIGNAL_STATE.format(entry_id=self.entry_id, state_key=key))
 
-    def _replace_records(self, records: list[Any]) -> None:
+    @staticmethod
+    def _snapshot_records(payload: Any) -> dict[str, dict[str, Any]] | None:
+        """Validate a complete snapshot before changing the last known cache."""
+        if not isinstance(payload, dict) or not isinstance(payload.get("records"), list):
+            return None
+        states: dict[str, dict[str, Any]] = {}
+        for record in payload["records"]:
+            if not isinstance(record, dict):
+                return None
+            key = record.get("key")
+            available = record.get("availability")
+            if not isinstance(key, str) or not key or key in states:
+                return None
+            if available is not None and not isinstance(available, bool):
+                return None
+            value = record.get("observedValue")
+            states[key] = {"value": value if isinstance(value, dict) else {}, "available": available}
+        return states
+
+    def _replace_records(self, states: dict[str, dict[str, Any]]) -> None:
         old = set(self.states)
-        self.states = {}
-        for record in records:
-            if isinstance(record, dict):
-                self._apply_record(record)
-        for key in old - set(self.states):
+        self.states = states
+        # Subscribers must see the whole replacement, not a partially filled
+        # cache as each record is dispatched. Explicit empty snapshots are valid.
+        for key in states:
+            async_dispatcher_send(self.hass, SIGNAL_STATE.format(entry_id=self.entry_id, state_key=key))
+        for key in old - states.keys():
             async_dispatcher_send(self.hass, SIGNAL_STATE.format(entry_id=self.entry_id, state_key=key))
 
     # --- WS ---
@@ -254,25 +274,38 @@ class Zigbee2MatterHub:
             _LOGGER.debug("resync requested: %s", frame.get("reason"))
             return False
         if ftype == "snapshot":
-            self._epoch = frame.get("epoch")
-            self._seq = frame.get("sequence")
-            payload = frame.get("payload") or {}
-            self._replace_records(payload.get("records") or [])
+            epoch = frame.get("epoch")
+            seq = frame.get("sequence")
+            if not isinstance(epoch, str) or not epoch or type(seq) is not int or not 0 <= seq <= 2**53 - 1:
+                return False
+            states = self._snapshot_records(frame.get("payload"))
+            if states is None:
+                return False
+            self._epoch, self._seq = epoch, seq
+            self._replace_records(states)
             self._got_snapshot = True
             self._set_connected(True)
             return True
         if ftype != "event":
             return True
-        event = frame.get("event") or {}
+        event = frame.get("event")
+        if not isinstance(event, dict):
+            return False
         seq = event.get("sequence")
-        if event.get("epoch") != self._epoch or self._seq is None or seq != self._seq + 1:
+        if (event.get("epoch") != self._epoch or self._seq is None or
+                type(seq) is not int or seq != self._seq + 1 or seq > 2**53 - 1):
             return False  # epoch 변경 / gap -> resync
-        self._seq = seq
         etype = event.get("type")
         payload = event.get("payload")
-        if etype == "snapshot" and isinstance(payload, dict):
-            self._replace_records(payload.get("records") or [])
-        elif etype in ("delta", "availability") and isinstance(payload, dict):
+        if etype == "snapshot":
+            states = self._snapshot_records(payload)
+            if states is None:
+                return False
+            self._seq = seq
+            self._replace_records(states)
+            return True
+        self._seq = seq
+        if etype in ("delta", "availability") and isinstance(payload, dict):
             if payload.get("removed"):
                 self.states.pop(event.get("key"), None)
                 async_dispatcher_send(self.hass, SIGNAL_STATE.format(entry_id=self.entry_id, state_key=event.get("key")))
