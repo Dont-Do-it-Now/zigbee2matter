@@ -144,11 +144,14 @@ class Zigbee2MatterHub:
             raise CannotConnect("unexpected /devices payload")
         return devices
 
-    async def async_refresh_inventory(self) -> None:
+    async def async_read_inventory(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], list[dict[str, Any]]]:
+        """Fetch and validate the complete inventory without publishing it.
+
+        Setup and reauthentication probes use exactly the same validation as
+        runtime updates, so a malformed bridge response cannot pass the probe
+        only to fail when the entry is loaded.
+        """
         devices = await self.async_fetch_devices()
-        # Stage the REST inventory before publishing it to cached readers.
-        # A malformed response is a transient integration error, not an empty
-        # or partially updated bridge. The previous inventory stays available.
         inventory: dict[str, dict[str, Any]] = {}
         entities: dict[str, dict[str, Any]] = {}
         hidden: list[dict[str, Any]] = []
@@ -176,9 +179,12 @@ class Zigbee2MatterHub:
                     hidden.append(definition)
                     continue
                 entities[uid] = definition
-        self.devices = inventory
-        self.entities = entities
-        self.hidden = hidden
+        return inventory, entities, hidden
+
+    async def async_refresh_inventory(self) -> None:
+        # Publish only after the entire REST response is valid. An invalid
+        # response leaves the previous bridge inventory intact.
+        self.devices, self.entities, self.hidden = await self.async_read_inventory()
         async_dispatcher_send(self.hass, SIGNAL_ENTITIES.format(entry_id=self.entry_id))
 
     async def async_command(self, definition: dict[str, Any], payload: dict[str, Any]) -> None:

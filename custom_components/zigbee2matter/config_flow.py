@@ -37,7 +37,7 @@ async def _validate(hass, data: Mapping[str, Any]) -> None:
         hass, "validate", data[CONF_HOST], data[CONF_PORT], data[CONF_TOKEN],
         data.get(CONF_SSL, False), data.get(CONF_VERIFY_SSL, True), MODE_DIRECT,
     )
-    await hub.async_fetch_devices()
+    await hub.async_read_inventory()
 
 
 class Zigbee2MatterConfigFlow(ConfigFlow, domain=DOMAIN):

@@ -1,5 +1,6 @@
 """Exercise the real cached-state frame handler without HA or network calls."""
 import asyncio
+import ast
 import importlib
 from pathlib import Path
 import sys
@@ -277,6 +278,37 @@ class SnapshotTests(unittest.TestCase):
         with patch.object(module, "async_get_clientsession", return_value=SimpleNamespace(ws_connect=connect)):
             asyncio.run(self.hub._session())
         self.assertEqual(urls, ["wss://[2001:db8::10]:8090/api/v1/events"])
+
+    def test_config_probe_requires_same_inventory_shape_as_setup_without_notifications(self):
+        # Run the actual config validation function without importing HA's
+        # config-flow/voluptuous UI dependencies or contacting a bridge.
+        path = ROOT / "config_flow.py"
+        tree = ast.parse(path.read_text())
+        validate = next(node for node in tree.body
+                        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_validate")
+        module = importlib.import_module("z2m_offline.hub")
+        scope = {"Mapping": dict, "Any": object, "Zigbee2MatterHub": module.Zigbee2MatterHub,
+                 "CONF_HOST": "host", "CONF_PORT": "port", "CONF_TOKEN": "token",
+                 "CONF_SSL": "ssl", "CONF_VERIFY_SSL": "verify_ssl", "MODE_DIRECT": "direct"}
+        exec(compile(ast.Module(body=[validate], type_ignores=[]), str(path), "exec"), scope)
+        data = {"host": "fixture.invalid", "port": 8090, "token": "synthetic"}
+
+        good = {"id": "0011223344556677", "entities": [
+            {"uniqueId": "fixture", "stateKey": "dev:fixture:0011223344556677:1:state"}]}
+        for malformed in ([None], [good, good],
+                          [{"id": "0011223344556678", "entities": [{"uniqueId": "missing-key"}]}]):
+            with self.subTest(inventory=malformed):
+                with patch.object(module.Zigbee2MatterHub, "async_fetch_devices", new=AsyncMock(return_value=malformed)) as fetch:
+                    with self.assertRaises(module.CannotConnect):
+                        asyncio.run(scope["_validate"](self.hub.hass, data))
+                    fetch.assert_awaited_once()
+                self.assertEqual(self.signals, [])
+
+        for valid in ([], [good]):
+            with patch.object(module.Zigbee2MatterHub, "async_fetch_devices", new=AsyncMock(return_value=valid)) as fetch:
+                asyncio.run(scope["_validate"](self.hub.hass, data))
+                fetch.assert_awaited_once()
+            self.assertEqual(self.signals, [])
 
 
 if __name__ == "__main__":
