@@ -187,6 +187,44 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(self.hub.entities, {item["uniqueId"]: item for item in definitions})
         self.assertEqual(set(self.hub.devices), {"001122334455aabb"})
 
+    def test_inventory_rejects_invalid_registry_labels_and_enabled_default(self):
+        self.hub.devices = {"previous": {"id": "previous"}}
+        self.hub.entities = {"previous": {"uniqueId": "previous"}}
+        before = (self.hub.devices, self.hub.entities, self.hub.hidden)
+        error = importlib.import_module("z2m_offline.hub").CannotConnect
+        for device_meta, entity_meta in (
+            ({"name": ["bad"]}, {}), ({"vendor": 42}, {}), ({"model": {}}, {}),
+            ({}, {"name": ["bad"]}), ({}, {"icon": True}),
+            ({}, {"objectId": []}), ({}, {"platform": {}}),
+            ({}, {"enabledByDefault": "false"}),
+        ):
+            with self.subTest(device_metadata=device_meta, entity_metadata=entity_meta):
+                self.hub.devices, self.hub.entities, self.hub.hidden = before
+                self.signals.clear()
+                definition = {"uniqueId": "fixture", "stateKey": "dev:net:0011223344556677:1:state",
+                              **entity_meta}
+                self.hub.async_fetch_devices = AsyncMock(return_value=[
+                    {"id": "0011223344556677", "entities": [definition], **device_meta},
+                ])
+                with self.assertRaises(error):
+                    asyncio.run(self.hub.async_refresh_inventory())
+                for actual, old in zip((self.hub.devices, self.hub.entities, self.hub.hidden), before):
+                    self.assertIs(actual, old)
+                self.assertEqual(self.signals, [])
+
+    def test_inventory_preserves_valid_text_metadata_and_explicit_disabled_default(self):
+        definition = {"uniqueId": "fixture", "stateKey": "dev:net:0011223344556677:1:state",
+                      "name": "Fixture sensor", "icon": "mdi:gauge", "platform": "sensor",
+                      "objectId": "temperature", "enabledByDefault": False}
+        self.hub.async_fetch_devices = AsyncMock(return_value=[
+            {"id": "0011223344556677", "name": "Fixture", "vendor": None,
+             "model": "Synthetic model", "entities": [definition]},
+        ])
+        asyncio.run(self.hub.async_refresh_inventory())
+        self.assertEqual(self.hub.entities["fixture"], definition)
+        self.assertIs(self.hub.entities["fixture"]["enabledByDefault"], False)
+        self.assertEqual(self.hub.devices["0011223344556677"]["name"], "Fixture")
+
     def test_inventory_duplicate_entity_does_not_overwrite(self):
         definition = {"uniqueId": "duplicate", "stateKey": "dev:net:0011223344556677:1:state"}
         self.hub.async_fetch_devices = AsyncMock(return_value=[

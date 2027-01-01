@@ -162,6 +162,9 @@ class Zigbee2MatterHub:
             ieee = _ieee16(device["id"])
             if len(ieee) != 16 or any(c not in "0123456789abcdef" for c in ieee) or ieee in inventory:
                 raise CannotConnect("invalid or duplicate /devices id")
+            if any(device.get(field) is not None and not isinstance(device[field], str)
+                   for field in ("name", "vendor", "model")):
+                raise CannotConnect("invalid /devices display metadata")
             inventory[ieee] = device
             definitions = device.get("entities", [])
             if not isinstance(definitions, list):
@@ -193,6 +196,13 @@ class Zigbee2MatterHub:
                         prop is not None and not isinstance(prop, str) or
                         "matterCovered" in definition and not isinstance(definition["matterCovered"], bool)):
                     raise CannotConnect("invalid /devices entity display metadata")
+                # The registry expects labels and icons to be strings and
+                # enabledByDefault to be boolean (a string "false" is truthy).
+                # Missing optional labels remain compatible with older caches.
+                if (any(definition.get(field) is not None and not isinstance(definition[field], str)
+                        for field in ("name", "icon", "objectId", "platform")) or
+                        "enabledByDefault" in definition and not isinstance(definition["enabledByDefault"], bool)):
+                    raise CannotConnect("invalid /devices entity registry metadata")
                 seen_entities.add(uid)
                 if self.mode == MODE_HYBRID and definition.get("matterCovered"):
                     hidden.append(definition)
