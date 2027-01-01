@@ -1,0 +1,40 @@
+name: Review branch offline diagnostics
+
+on:
+  push:
+    branches: [fix/review-2026-12]
+    paths:
+      - "lib/api/**"
+      - "lib/events/**"
+      - "lib/quality/**"
+      - "test/fork/api/**"
+      - "test/fork/quality/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/review-diagnostics.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 11.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22.13.0
+      - name: Install locked test dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify pure diagnostic and resource summaries
+        run: pnpm exec vitest run --config ./test/vitest.fork.config.mts test/fork/api/diagnostics.test.ts test/fork/quality/performance.test.ts
