@@ -174,6 +174,16 @@ class Zigbee2MatterHub:
                 if (not isinstance(uid, str) or not uid or uid in seen_entities or
                         not isinstance(state_key, str) or not state_key):
                     raise CannotConnect("invalid or duplicate /devices entity identity")
+                # Display/registry metadata is also consumed as typed data
+                # by platform constructors. Preserve omitted legacy fields,
+                # but never publish malformed non-null objects/properties or
+                # treat a string such as "false" as Matter coverage.
+                config = definition.get("config")
+                prop = definition.get("property")
+                if (config is not None and not isinstance(config, dict) or
+                        prop is not None and not isinstance(prop, str) or
+                        "matterCovered" in definition and not isinstance(definition["matterCovered"], bool)):
+                    raise CannotConnect("invalid /devices entity display metadata")
                 seen_entities.add(uid)
                 if self.mode == MODE_HYBRID and definition.get("matterCovered"):
                     hidden.append(definition)

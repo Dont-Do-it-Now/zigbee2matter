@@ -130,6 +130,28 @@ class SnapshotTests(unittest.TestCase):
                     self.assertIs(actual, old)
                 self.assertEqual(self.signals, [])
 
+    def test_invalid_entity_display_metadata_does_not_publish_inventory(self):
+        self.hub.mode = "hybrid"
+        self.hub.devices = {"previous": {"id": "previous"}}
+        self.hub.entities = {"previous": {"uniqueId": "previous"}}
+        before = (self.hub.devices, self.hub.entities, self.hub.hidden)
+        error = importlib.import_module("z2m_offline.hub").CannotConnect
+        for bad in ({"matterCovered": "false"}, {"config": ["bad"]},
+                    {"config": "bad"}, {"property": ["bad"]}):
+            with self.subTest(metadata=bad):
+                self.hub.devices, self.hub.entities, self.hub.hidden = before
+                self.signals.clear()
+                definition = {"uniqueId": "fixture", "stateKey": "dev:net:0011223344556677:1:state",
+                              **bad}
+                self.hub.async_fetch_devices = AsyncMock(return_value=[
+                    {"id": "0011223344556677", "entities": [definition]},
+                ])
+                with self.assertRaises(error):
+                    asyncio.run(self.hub.async_refresh_inventory())
+                for actual, old in zip((self.hub.devices, self.hub.entities, self.hub.hidden), before):
+                    self.assertIs(actual, old)
+                self.assertEqual(self.signals, [])
+
     def test_inventory_duplicate_entity_does_not_overwrite(self):
         definition = {"uniqueId": "duplicate", "stateKey": "dev:net:0011223344556677:1:state"}
         self.hub.async_fetch_devices = AsyncMock(return_value=[
@@ -143,7 +165,8 @@ class SnapshotTests(unittest.TestCase):
 
     def test_valid_inventory_hybrid_and_explicit_empty_replacement(self):
         self.hub.mode = "hybrid"
-        entity = {"uniqueId": "visible", "stateKey": "dev:net:0011223344556677:1:state"}
+        entity = {"uniqueId": "visible", "stateKey": "dev:net:0011223344556677:1:state",
+                  "matterCovered": False, "property": "temperature", "config": {"unit": "C"}}
         hidden = {"uniqueId": "hidden", "stateKey": entity["stateKey"], "matterCovered": True}
         device = {"id": "0x0011223344556677", "entities": [entity, hidden]}
         self.hub.async_fetch_devices = AsyncMock(return_value=[device])
