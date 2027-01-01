@@ -69,6 +69,8 @@ jobs:
         run: pnpm test
       - name: Fork tests
         run: pnpm run test:fork
+      - name: Home Assistant offline diagnostics tests
+        run: python3 -m unittest discover -s test/ha-integration -v
       - name: Generate SBOM
         run: pnpm sbom --sbom-format cyclonedx --out bom.json
       - name: Upload SBOM

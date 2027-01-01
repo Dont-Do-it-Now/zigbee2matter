@@ -23,3 +23,15 @@ Hybrid로 바꾸면 중복 엔티티의 기존 등록분이 정리된다. `actio
 
 ## 서버 요건 (통합 요청)
 `/api/v1/devices`의 각 device에 `entities`(`lib/ha` `HaBridge.restEntities`) 와 선택 `vendor`/`model`이 채워져야 엔티티가 생성된다.
+
+## 진단 다운로드
+
+Home Assistant의 설정 > 기기 및 서비스 > Zigbee2Matter 통합 메뉴에서 진단
+다운로드(Download diagnostics)를 선택하면 연결 상태, Direct/Hybrid 모드, TLS 및
+인증서 검증 설정, 기기/엔티티/Hybrid 제외 엔티티/캐시 상태 레코드의 개수를
+확인할 수 있다. 연결이 끊겨도 마지막으로 저장된 개수를 표시하며, 진단에
+실시간 연결 테스트나 기기 제어는 포함되지 않는다. 아직 로드되지 않은 통합은
+`source: unavailable`로 표시한다.
+
+호스트, API 토큰, 기기 식별자 및 이름, 실제 센서값은 보고서에 포함하지 않는다.
+오프라인 검증: `python -m unittest discover -s test/ha-integration -v` (저장소 루트).
