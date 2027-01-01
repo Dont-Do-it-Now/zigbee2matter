@@ -174,6 +174,15 @@ class Zigbee2MatterHub:
                 if (not isinstance(uid, str) or not uid or uid in seen_entities or
                         not isinstance(state_key, str) or not state_key):
                     raise CannotConnect("invalid or duplicate /devices entity identity")
+                # HA definitions refer to their owning device's endpoint
+                # state record (see lib/ha/entityMapping.ts). Reject a
+                # foreign/malformed key before associating a display entity
+                # with another device or creating a blank registry identity.
+                parts = state_key.split(":")
+                if (len(parts) != 5 or parts[0] != "dev" or not parts[1] or
+                        parts[2] != ieee or not re.fullmatch(r"(?:0|[1-9][0-9]{0,2})", parts[3]) or
+                        int(parts[3]) > 255 or parts[4] != "state"):
+                    raise CannotConnect("invalid /devices entity state key")
                 # Display/registry metadata is also consumed as typed data
                 # by platform constructors. Preserve omitted legacy fields,
                 # but never publish malformed non-null objects/properties or

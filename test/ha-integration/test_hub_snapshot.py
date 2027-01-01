@@ -152,6 +152,41 @@ class SnapshotTests(unittest.TestCase):
                     self.assertIs(actual, old)
                 self.assertEqual(self.signals, [])
 
+    def test_inventory_rejects_invalid_or_foreign_state_identity(self):
+        self.hub.devices = {"previous": {"id": "previous"}}
+        self.hub.entities = {"previous": {"uniqueId": "previous"}}
+        before = (self.hub.devices, self.hub.entities, self.hub.hidden)
+        error = importlib.import_module("z2m_offline.hub").CannotConnect
+        for state_key in ("dev:net:0011223344556688:1:state",
+                          "not-a-state-key", "dev::0011223344556677:1:state",
+                          "grp:net:0011223344556677:1:state",
+                          "dev:net:0011223344556677:01:state",
+                          "dev:net:0011223344556677:256:state",
+                          "dev:net:0011223344556677:1:other"):
+            with self.subTest(state_key=state_key):
+                self.hub.devices, self.hub.entities, self.hub.hidden = before
+                self.signals.clear()
+                self.hub.async_fetch_devices = AsyncMock(return_value=[
+                    {"id": "0011223344556677", "entities": [
+                        {"uniqueId": "fixture", "stateKey": state_key}]},
+                ])
+                with self.assertRaises(error):
+                    asyncio.run(self.hub.async_refresh_inventory())
+                for actual, old in zip((self.hub.devices, self.hub.entities, self.hub.hidden), before):
+                    self.assertIs(actual, old)
+                self.assertEqual(self.signals, [])
+
+    def test_canonical_state_keys_accept_endpoint_boundaries_and_normalized_device_id(self):
+        definitions = [{"uniqueId": f"fixture-{ep}", "stateKey":
+                        f"dev:00000000-0000-0000-0000-000000000001:001122334455aabb:{ep}:state"}
+                       for ep in (0, 255)]
+        self.hub.async_fetch_devices = AsyncMock(return_value=[
+            {"id": "0x001122334455AABB", "entities": definitions},
+        ])
+        asyncio.run(self.hub.async_refresh_inventory())
+        self.assertEqual(self.hub.entities, {item["uniqueId"]: item for item in definitions})
+        self.assertEqual(set(self.hub.devices), {"001122334455aabb"})
+
     def test_inventory_duplicate_entity_does_not_overwrite(self):
         definition = {"uniqueId": "duplicate", "stateKey": "dev:net:0011223344556677:1:state"}
         self.hub.async_fetch_devices = AsyncMock(return_value=[
