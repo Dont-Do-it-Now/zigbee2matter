@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import re
 import logging
 import time
 import uuid
@@ -41,6 +43,33 @@ class AuthError(Exception):
 
 class CannotConnect(Exception):
     """연결 실패."""
+
+
+def format_authority(host: str, port: int) -> str:
+    """Validate the host field before attaching credentials to a URL."""
+    if type(port) is not int or not 1 <= port <= 65535 or not isinstance(host, str):
+        raise CannotConnect("invalid bridge host or port")
+    host = host.strip()
+    if not host or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in host):
+        raise CannotConnect("invalid bridge host")
+    if host.startswith("[") or host.endswith("]") or ":" in host:
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+        try:
+            address = ipaddress.IPv6Address(host)
+        except ValueError as err:
+            raise CannotConnect("invalid bridge IPv6 host") from err
+        if address.scope_id is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+", address.scope_id):
+            raise CannotConnect("invalid bridge IPv6 scope")
+        return f"[{host}]:{port}"
+    try:
+        dns_host = host.encode("idna").decode("ascii")
+    except UnicodeError as err:
+        raise CannotConnect("invalid bridge host") from err
+    # Reject schemes, paths, userinfo, fragments and arbitrary URL syntax.
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", dns_host):
+        raise CannotConnect("invalid bridge host")
+    return f"{dns_host}:{port}"
 
 
 class Zigbee2MatterHub:
@@ -79,7 +108,7 @@ class Zigbee2MatterHub:
     # --- 공통 ---
     @property
     def _base(self) -> str:
-        return f"{'https' if self.ssl else 'http'}://{self.host}:{self.port}{API_PREFIX}"
+        return f"{'https' if self.ssl else 'http'}://{format_authority(self.host, self.port)}{API_PREFIX}"
 
     @property
     def _headers(self) -> dict[str, str]:
@@ -91,10 +120,11 @@ class Zigbee2MatterHub:
 
     # --- REST ---
     async def async_fetch_devices(self) -> list[dict[str, Any]]:
+        url = f"{self._base}/devices"
         session = async_get_clientsession(self.hass)
         try:
             async with session.get(
-                f"{self._base}/devices",
+                url,
                 headers=self._headers,
                 ssl=self._ssl_arg(),
                 timeout=aiohttp.ClientTimeout(total=15),
@@ -103,7 +133,10 @@ class Zigbee2MatterHub:
                     raise AuthError
                 if resp.status != 200:
                     raise CannotConnect(f"HTTP {resp.status}")
-                body = await resp.json()
+                try:
+                    body = await resp.json()
+                except ValueError as err:
+                    raise CannotConnect("invalid /devices JSON") from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise CannotConnect(str(err)) from err
         devices = body.get("devices") if isinstance(body, dict) else None
@@ -260,9 +293,9 @@ class Zigbee2MatterHub:
             delay = min(delay * 2, RECONNECT_MAX)
 
     async def _session(self) -> None:
-        session = async_get_clientsession(self.hass)
         scheme = "wss" if self.ssl else "ws"
-        url = f"{scheme}://{self.host}:{self.port}{API_PREFIX}/events"
+        url = f"{scheme}://{format_authority(self.host, self.port)}{API_PREFIX}/events"
+        session = async_get_clientsession(self.hass)
         self._epoch = self._seq = None
         try:
             ws_ctx = session.ws_connect(url, headers=self._headers, ssl=self._ssl_arg(), heartbeat=None)

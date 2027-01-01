@@ -25,7 +25,7 @@ from .const import (
     MODE_DIRECT,
     MODES,
 )
-from .hub import AuthError, CannotConnect, Zigbee2MatterHub
+from .hub import AuthError, CannotConnect, Zigbee2MatterHub, format_authority
 
 _MODE_SELECTOR = SelectSelector(
     SelectSelectorConfig(options=MODES, mode=SelectSelectorMode.DROPDOWN, translation_key="mode")
@@ -46,9 +46,9 @@ class Zigbee2MatterConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            await self.async_set_unique_id(f"{user_input[CONF_HOST]}:{user_input[CONF_PORT]}")
-            self._abort_if_unique_id_configured()
             try:
+                await self.async_set_unique_id(format_authority(user_input[CONF_HOST], user_input[CONF_PORT]))
+                self._abort_if_unique_id_configured()
                 await _validate(self.hass, user_input)
             except AuthError:
                 errors["base"] = "invalid_auth"

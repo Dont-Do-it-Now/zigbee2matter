@@ -217,6 +217,67 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(calls, 2)
         asyncio.run(run())
 
+    def test_endpoint_authority_formats_ipv6_and_trims_host(self):
+        for host, expected in (("2001:db8::10", "http://[2001:db8::10]:8090/api/v1"),
+                               ("[2001:db8::10]", "http://[2001:db8::10]:8090/api/v1"),
+                               (" bridge.example.invalid ", "http://bridge.example.invalid:8090/api/v1")):
+            with self.subTest(host=host):
+                self.hub.host = host
+                self.assertEqual(self.hub._base, expected)
+
+    def test_invalid_endpoint_is_rejected_before_session_access(self):
+        error = importlib.import_module("z2m_offline.hub").CannotConnect
+        for host, port in (("https://bridge.example.invalid", 8090), ("host@other.invalid", 8090),
+                           ("host/path", 8090), ("host#fragment", 8090), ("host?query", 8090),
+                           ("host:8090", 8090), ("host\nother", 8090), ("[invalid]", 8090),
+                           ("host", 0), ("host", 65536), ("host", True)):
+            with self.subTest(host=host, port=port):
+                self.hub.host, self.hub.port = host, port
+                with self.assertRaises(error):
+                    asyncio.run(self.hub.async_fetch_devices())
+
+    def test_invalid_json_is_translated_to_connection_error(self):
+        module = importlib.import_module("z2m_offline.hub")
+        response = SimpleNamespace(status=200, json=AsyncMock(side_effect=ValueError("synthetic invalid JSON")))
+        class Context:
+            async def __aenter__(self):
+                return response
+
+            async def __aexit__(self, *args):
+                return False
+
+        # Stub only the client-session and HTTP response boundary; no socket.
+        module.aiohttp.ClientError = type("ClientError", (Exception,), {})
+        module.aiohttp.ClientTimeout = lambda **kwargs: kwargs
+        session = SimpleNamespace(get=lambda *args, **kwargs: Context())
+        with patch.object(module, "async_get_clientsession", return_value=session):
+            with self.assertRaises(module.CannotConnect):
+                asyncio.run(self.hub.async_fetch_devices())
+        response.json.assert_awaited_once()
+
+    def test_websocket_uses_same_ipv6_authority_without_network(self):
+        module = importlib.import_module("z2m_offline.hub")
+        self.hub.host = "2001:db8::10"
+        self.hub.ssl = True
+        module.aiohttp.WSMsgType = SimpleNamespace(TEXT="text", CLOSE="close")
+        ws = SimpleNamespace(receive=AsyncMock(return_value=SimpleNamespace(type="close", data=1000)))
+
+        class Context:
+            async def __aenter__(self):
+                return ws
+
+            async def __aexit__(self, *args):
+                return False
+
+        urls = []
+        def connect(url, **kwargs):
+            urls.append(url)
+            return Context()
+
+        with patch.object(module, "async_get_clientsession", return_value=SimpleNamespace(ws_connect=connect)):
+            asyncio.run(self.hub._session())
+        self.assertEqual(urls, ["wss://[2001:db8::10]:8090/api/v1/events"])
+
 
 if __name__ == "__main__":
     unittest.main()
