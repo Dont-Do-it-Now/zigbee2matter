@@ -85,8 +85,11 @@ export function createPerformancePlan(): PerformancePlan {
 
 /** 기록된 latency 표본으로 nearest-rank p50/p95/p99를 계산한다. */
 export function summarizeLatency(samples: ReadonlyArray<number>): LatencySummary {
-    if (samples.length === 0 || samples.some((value) => !Number.isFinite(value) || value < 0)) {
-        throw new Error("latency samples must be finite non-negative numbers");
+    if (samples.length === 0) throw new Error("latency samples must be finite non-negative numbers");
+    for (let index = 0; index < samples.length; index++) {
+        // Indexed access also rejects holes in a sparse array.
+        const value = samples[index];
+        if (!Number.isFinite(value) || value < 0) throw new Error("latency samples must be finite non-negative numbers");
     }
 
     const sorted = [...samples].sort((left, right) => left - right);
@@ -107,26 +110,61 @@ export function summarizeResources(samples: ReadonlyArray<PerformanceSample>): R
         throw new Error("resource samples must not be empty");
     }
 
-    const failures = samples.filter((sample) => sample.failed === true).length;
-    const average = (values: ReadonlyArray<number>): number | undefined =>
-        values.length === 0 ? undefined : values.reduce((sum, value) => sum + value, 0) / values.length;
-    const cpu = samples.flatMap((sample) => (sample.cpuPercent === undefined ? [] : [sample.cpuPercent]));
-    const ram = samples.flatMap((sample) => (sample.ramMb === undefined ? [] : [sample.ramMb]));
-    const rf = samples.flatMap((sample) => (sample.rfTxCount === undefined ? [] : [sample.rfTxCount]));
+    let failures = 0;
+    let cpuSum = 0;
+    let cpuCount = 0;
+    let ramSum = 0;
+    let ramCount = 0;
+    let rfTotal = 0;
+    let rfCount = 0;
 
-    if (
-        samples.some((sample) =>
-            [sample.cpuPercent, sample.ramMb, sample.rfTxCount].some((value) => value !== undefined && (!Number.isFinite(value) || value < 0)),
-        ) ||
-        samples.some((sample) => sample.cpuPercent !== undefined && sample.cpuPercent > 100)
-    ) {
-        throw new Error("resource samples must be finite non-negative numbers");
+    // Count and validate in one pass, without temporary per-metric arrays.
+    for (let index = 0; index < samples.length; index++) {
+        const sample = samples[index];
+        if (sample.failed === true) failures++;
+        if (sample.cpuPercent !== undefined) {
+            if (!Number.isFinite(sample.cpuPercent) || sample.cpuPercent < 0 || sample.cpuPercent > 100) {
+                throw new Error("resource samples must be finite non-negative numbers");
+            }
+            cpuSum += sample.cpuPercent;
+            cpuCount++;
+        }
+        if (sample.ramMb !== undefined) {
+            if (!Number.isFinite(sample.ramMb) || sample.ramMb < 0) {
+                throw new Error("resource samples must be finite non-negative numbers");
+            }
+            ramSum += sample.ramMb;
+            ramCount++;
+        }
+        if (sample.rfTxCount !== undefined) {
+            if (!Number.isSafeInteger(sample.rfTxCount) || sample.rfTxCount < 0) {
+                throw new Error("resource count samples must be non-negative safe integers");
+            }
+            rfTotal += sample.rfTxCount;
+            if (!Number.isSafeInteger(rfTotal)) throw new Error("resource count total exceeds safe integer range");
+            rfCount++;
+        }
+    }
+
+    // Ordinary samples keep the original arithmetic mean. If large finite
+    // values overflow their sum, calculate the mean incrementally instead.
+    let ramMean = ramCount === 0 ? undefined : ramSum / ramCount;
+    if (ramMean === Number.POSITIVE_INFINITY) {
+        ramMean = 0;
+        let count = 0;
+        for (let index = 0; index < samples.length; index++) {
+            const {ramMb} = samples[index];
+            if (ramMb !== undefined) {
+                count++;
+                ramMean += (ramMb - ramMean) / count;
+            }
+        }
     }
 
     return {
-        cpuPercent: average(cpu),
-        ramMb: average(ram),
-        rfTxCount: rf.length === 0 ? undefined : rf.reduce((sum, value) => sum + value, 0),
+        cpuPercent: cpuCount === 0 ? undefined : cpuSum / cpuCount,
+        ramMb: ramMean,
+        rfTxCount: rfCount === 0 ? undefined : rfTotal,
         attempts: samples.length,
         failures,
         failureRate: failures / samples.length,
