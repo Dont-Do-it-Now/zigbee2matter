@@ -53,7 +53,7 @@ export function matterLevelToZigbee(level: number, on = true): number {
 
 /** Zigbee hue 0..360 / saturation 0..100을 Matter ColorControl 0..254로 변환한다. */
 export function zigbeeColorToMatter(hue: number, saturation: number): MatterColorValue {
-    assertIntegerRange(hue, 0, 360, "hue");
+    assertFiniteRange(hue, 0, 360, "hue");
     assertFiniteRange(saturation, 0, 100, "saturation");
 
     return {

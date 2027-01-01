@@ -235,6 +235,14 @@ describe("light, lock and thermostat conversions", () => {
         expect(() => matterColorXyToZigbee(65536, 0)).toThrow();
     });
 
+    it("round-trips every Matter hue through fractional Zigbee hue and rejects non-finite values", () => {
+        for (let hue = 0; hue <= 254; hue++) {
+            const zigbee = matterColorToZigbee(hue, 100);
+            expect(zigbeeColorToMatter(zigbee.hue, zigbee.saturation)).toEqual({hue, saturation: 100});
+        }
+        for (const hue of [-1, 361, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => zigbeeColorToMatter(hue, 100)).toThrow();
+    });
+
     it("reports lock authorization and observed outcomes without guessing", () => {
         expect(authorizeLockCommand("unlock", true)).toBe("unlock");
         expect(() => authorizeLockCommand("unlock", false)).toThrow();
