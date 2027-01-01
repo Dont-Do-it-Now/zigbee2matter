@@ -53,25 +53,37 @@ async function signature(root: string, files: readonly string[]): Promise<string
  * 디렉터리가 없으면 빈 집합이다.
  */
 export async function readDirectoryFileSet(root: string, attempts = 5): Promise<FileSet> {
+    try {
+        await lstat(root);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyFileSet();
+        throw error;
+    }
     for (let attempt = 0; attempt < attempts; attempt++) {
         const files: string[] = [];
         try {
             await walk(root, "", files);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyFileSet();
-            throw error;
-        }
-        files.sort();
-        try {
+            files.sort();
             const before = await signature(root, files);
             const entries: FileSetEntry[] = [];
             for (const file of files) {
                 const target = path.join(root, file);
                 entries.push({path: file, data: (await readFile(target)).toString("base64"), mode: (await lstat(target)).mode & 0o777});
             }
-            if ((await signature(root, files)) === before) return {format: "zigbee2matter.fileset", version: 1, files: entries};
+            const afterFiles: string[] = [];
+            await walk(root, "", afterFiles);
+            afterFiles.sort();
+            if (
+                afterFiles.length === files.length &&
+                afterFiles.every((file, index) => file === files[index]) &&
+                (await signature(root, afterFiles)) === before
+            ) {
+                return {format: "zigbee2matter.fileset", version: 1, files: entries};
+            }
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            // A child or an existing root can disappear while walking.
+            // Retry the changing tree rather than publishing an empty snapshot.
         }
         await new Promise<void>((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
     }
