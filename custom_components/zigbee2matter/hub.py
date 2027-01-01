@@ -70,6 +70,7 @@ class Zigbee2MatterHub:
         self.connected = False
         self._task: asyncio.Task | None = None
         self._refresh_task: asyncio.Task | None = None
+        self._refresh_pending = False
         self._epoch: str | None = None
         self._seq: int | None = None
         self._entry = None
@@ -229,6 +230,7 @@ class Zigbee2MatterHub:
             if task:
                 task.cancel()
         self._task = self._refresh_task = None
+        self._refresh_pending = False
 
     def _set_connected(self, value: bool) -> None:
         if self.connected != value:
@@ -323,14 +325,30 @@ class Zigbee2MatterHub:
             self._seq = seq
             self._replace_records(states)
             return True
-        self._seq = seq
-        if etype in ("delta", "availability") and isinstance(payload, dict):
-            if payload.get("removed"):
-                self.states.pop(event.get("key"), None)
-                async_dispatcher_send(self.hass, SIGNAL_STATE.format(entry_id=self.entry_id, state_key=event.get("key")))
+        if etype in ("delta", "availability"):
+            key = event.get("key")
+            if not isinstance(key, str) or not key or not isinstance(payload, dict):
+                return False
+            removed = payload.get("removed", False)
+            if not isinstance(removed, bool):
+                return False
+            if removed:
+                # The server emits removal only for delta; the key is carried
+                # in the event envelope. Never remove an inconsistent identity.
+                if etype != "delta" or ("key" in payload and payload["key"] != key):
+                    return False
+                self._seq = seq
+                self.states.pop(key, None)
+                async_dispatcher_send(self.hass, SIGNAL_STATE.format(entry_id=self.entry_id, state_key=key))
             else:
+                available = payload.get("availability")
+                if payload.get("key") != key or (available is not None and not isinstance(available, bool)):
+                    return False
+                self._seq = seq
                 self._apply_record(payload)
-        elif etype == "inventory":
+            return True
+        self._seq = seq
+        if etype == "inventory":
             self._schedule_refresh()
         elif etype == "transient" and isinstance(payload, dict):
             # 순간 이벤트는 상태에 병합하지 않고 event 엔티티로만 전달한다(C4).
@@ -340,15 +358,20 @@ class Zigbee2MatterHub:
         return True
 
     def _schedule_refresh(self) -> None:
+        self._refresh_pending = True
         if self._refresh_task and not self._refresh_task.done():
             return
 
         async def _refresh() -> None:
-            await asyncio.sleep(2)  # inventory 이벤트 연속 발생 합치기
-            try:
-                await self.async_refresh_inventory()
-            except (AuthError, CannotConnect) as err:
-                _LOGGER.warning("inventory refresh failed: %s", err)
+            while self._refresh_pending:
+                await asyncio.sleep(2)  # inventory 이벤트 연속 발생 합치기
+                # Coalesce the debounce burst, but retain a fresh event that
+                # arrives while REST is in flight. It may describe newer state.
+                self._refresh_pending = False
+                try:
+                    await self.async_refresh_inventory()
+                except (AuthError, CannotConnect) as err:
+                    _LOGGER.warning("inventory refresh failed: %s", err)
 
         self._refresh_task = self.hass.async_create_background_task(_refresh(), "zigbee2matter-refresh")
 

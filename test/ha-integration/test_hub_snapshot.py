@@ -155,6 +155,68 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual((self.hub.devices, self.hub.entities, self.hub.hidden), ({}, {}, []))
         self.assertEqual(len(self.signals), 2)
 
+    def test_malformed_delta_never_advances_or_changes_cache(self):
+        for etype, key, payload in (
+            ("delta", "old", None),
+            ("delta", "old", {"key": "wrong", "observedValue": {"level": 9}}),
+            ("delta", "old", {"key": "old", "availability": "false"}),
+            ("availability", "old", {"key": "old", "availability": 0}),
+            ("delta", "old", {"removed": "false"}),
+            ("delta", "", {"removed": True}),
+            ("delta", [], {"removed": True}),
+            ("delta", "old", {"removed": True, "key": "wrong"}),
+        ):
+            with self.subTest(etype=etype, key=key, payload=payload):
+                self.hub.states = {"old": {"value": {"level": 1}, "available": True}}
+                self.hub._seq = 4
+                self.signals.clear()
+                frame = {"type": "event", "event": {"epoch": "old-epoch", "sequence": 5,
+                         "type": etype, "key": key, "payload": payload}}
+                self.assertFalse(self.hub._handle_frame(frame))
+                self.assert_preserved()
+
+    def test_valid_availability_unknown_and_removed_event_are_applied(self):
+        frame = {"type": "event", "event": {"epoch": "old-epoch", "sequence": 5,
+                  "type": "availability", "key": "old",
+                  "payload": {"key": "old", "observedValue": {"level": 1}}}}
+        self.assertTrue(self.hub._handle_frame(frame))
+        self.assertEqual(self.hub._seq, 5)
+        self.assertEqual(self.hub.states["old"], {"value": {"level": 1}, "available": None})
+        frame["event"].update({"sequence": 6, "type": "delta", "payload": {"removed": True}})
+        self.assertTrue(self.hub._handle_frame(frame))
+        self.assertEqual(self.hub._seq, 6)
+        self.assertEqual(self.hub.states, {})
+        self.assertEqual(len(self.signals), 2)
+
+    def test_inventory_burst_coalesces_but_event_during_read_triggers_followup(self):
+        async def run():
+            started = asyncio.Event()
+            release = asyncio.Event()
+            calls = 0
+
+            async def refresh():
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    started.set()
+                    await release.wait()
+
+            self.hub.hass = SimpleNamespace(async_create_background_task=lambda coro, name: asyncio.create_task(coro))
+            self.hub.async_refresh_inventory = refresh
+            # No bridge or real sleeps. All ordering uses synchronization events.
+            with patch("z2m_offline.hub.asyncio.sleep", new=AsyncMock()):
+                self.hub._schedule_refresh()
+                self.hub._schedule_refresh()
+                self.hub._schedule_refresh()
+                await started.wait()
+                self.assertEqual(calls, 1)
+                self.hub._schedule_refresh()
+                self.hub._schedule_refresh()
+                release.set()
+                await self.hub._refresh_task
+                self.assertEqual(calls, 2)
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()
