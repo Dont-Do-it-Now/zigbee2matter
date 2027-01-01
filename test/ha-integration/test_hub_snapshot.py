@@ -1,10 +1,11 @@
 """Exercise the real cached-state frame handler without HA or network calls."""
+import asyncio
 import importlib
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[2] / "custom_components" / "zigbee2matter"
 
@@ -103,6 +104,56 @@ class SnapshotTests(unittest.TestCase):
         delta["event"]["sequence"] = 8
         self.assertFalse(self.hub._handle_frame(delta))
         self.assertEqual(self.hub._seq, 6)
+
+    def test_malformed_inventory_keeps_all_last_known_maps(self):
+        prior_device = {"id": "0x0011223344556677", "entities": []}
+        prior_entity = {"uniqueId": "previous", "stateKey": "dev:net:0011223344556677:1:state"}
+        self.hub.devices = {"0011223344556677": prior_device}
+        self.hub.entities = {"previous": prior_entity}
+        self.hub.hidden = [{"uniqueId": "hidden"}]
+        before = (self.hub.devices, self.hub.entities, self.hub.hidden)
+        valid = {"id": "0x0011223344556699", "entities": []}
+        for invalid in (None, {"id": ""}, {"id": "0011223344556699"},
+                        {"id": "0x0011223344556688", "entities": "broken"},
+                        {"id": "0x0011223344556688", "entities": [{"uniqueId": []}]},
+                        {"id": "0x0011223344556688", "entities": [{"uniqueId": "bad"}]},
+                        {"id": "0x0011223344556688", "entities": [None]}):
+            with self.subTest(invalid=invalid):
+                self.hub.devices, self.hub.entities, self.hub.hidden = before
+                self.signals.clear()
+                self.hub.async_fetch_devices = AsyncMock(return_value=[valid, invalid])
+                error = importlib.import_module("z2m_offline.hub").CannotConnect
+                with self.assertRaises(error):
+                    asyncio.run(self.hub.async_refresh_inventory())
+                for actual, old in zip((self.hub.devices, self.hub.entities, self.hub.hidden), before):
+                    self.assertIs(actual, old)
+                self.assertEqual(self.signals, [])
+
+    def test_inventory_duplicate_entity_does_not_overwrite(self):
+        definition = {"uniqueId": "duplicate", "stateKey": "dev:net:0011223344556677:1:state"}
+        self.hub.async_fetch_devices = AsyncMock(return_value=[
+            {"id": "0011223344556677", "entities": [definition, definition]},
+        ])
+        error = importlib.import_module("z2m_offline.hub").CannotConnect
+        with self.assertRaises(error):
+            asyncio.run(self.hub.async_refresh_inventory())
+        self.assertEqual(self.hub.devices, {})
+        self.assertEqual(self.signals, [])
+
+    def test_valid_inventory_hybrid_and_explicit_empty_replacement(self):
+        self.hub.mode = "hybrid"
+        entity = {"uniqueId": "visible", "stateKey": "dev:net:0011223344556677:1:state"}
+        hidden = {"uniqueId": "hidden", "stateKey": entity["stateKey"], "matterCovered": True}
+        device = {"id": "0x0011223344556677", "entities": [entity, hidden]}
+        self.hub.async_fetch_devices = AsyncMock(return_value=[device])
+        asyncio.run(self.hub.async_refresh_inventory())
+        self.assertEqual(self.hub.devices, {"0011223344556677": device})
+        self.assertEqual(self.hub.entities, {"visible": entity})
+        self.assertEqual(self.hub.hidden, [hidden])
+        self.hub.async_fetch_devices = AsyncMock(return_value=[])
+        asyncio.run(self.hub.async_refresh_inventory())
+        self.assertEqual((self.hub.devices, self.hub.entities, self.hub.hidden), ({}, {}, []))
+        self.assertEqual(len(self.signals), 2)
 
 
 if __name__ == "__main__":

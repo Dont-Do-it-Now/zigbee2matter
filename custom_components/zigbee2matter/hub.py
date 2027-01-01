@@ -112,18 +112,37 @@ class Zigbee2MatterHub:
 
     async def async_refresh_inventory(self) -> None:
         devices = await self.async_fetch_devices()
-        self.devices = {}
+        # Stage the REST inventory before publishing it to cached readers.
+        # A malformed response is a transient integration error, not an empty
+        # or partially updated bridge. The previous inventory stays available.
+        inventory: dict[str, dict[str, Any]] = {}
         entities: dict[str, dict[str, Any]] = {}
         hidden: list[dict[str, Any]] = []
+        seen_entities: set[str] = set()
         for device in devices:
-            self.devices[_ieee16(str(device.get("id", "")))] = device
-            for definition in device.get("entities") or []:
-                if not isinstance(definition, dict) or "uniqueId" not in definition:
-                    continue
+            if not isinstance(device, dict) or not isinstance(device.get("id"), str):
+                raise CannotConnect("invalid /devices item")
+            ieee = _ieee16(device["id"])
+            if len(ieee) != 16 or any(c not in "0123456789abcdef" for c in ieee) or ieee in inventory:
+                raise CannotConnect("invalid or duplicate /devices id")
+            inventory[ieee] = device
+            definitions = device.get("entities", [])
+            if not isinstance(definitions, list):
+                raise CannotConnect("invalid /devices entities")
+            for definition in definitions:
+                if not isinstance(definition, dict):
+                    raise CannotConnect("invalid /devices entity")
+                uid = definition.get("uniqueId")
+                state_key = definition.get("stateKey")
+                if (not isinstance(uid, str) or not uid or uid in seen_entities or
+                        not isinstance(state_key, str) or not state_key):
+                    raise CannotConnect("invalid or duplicate /devices entity identity")
+                seen_entities.add(uid)
                 if self.mode == MODE_HYBRID and definition.get("matterCovered"):
                     hidden.append(definition)
                     continue
-                entities[definition["uniqueId"]] = definition
+                entities[uid] = definition
+        self.devices = inventory
         self.entities = entities
         self.hidden = hidden
         async_dispatcher_send(self.hass, SIGNAL_ENTITIES.format(entry_id=self.entry_id))
