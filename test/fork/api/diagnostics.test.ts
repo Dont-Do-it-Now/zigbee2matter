@@ -200,3 +200,22 @@ it("validates counters without constructing a temporary every-array", () => {
     expect(calls).toBe(0);
     expect(registry.snapshot(1).consumers[0]).toMatchObject({queued: 1, dropped: 2, errors: 3});
 });
+
+it("masks unquoted inline HTTP header values and folded continuations", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    const fixtures = [
+        "request failed: Cookie: sid=synthetic-cookie; theme=synthetic-value\n retry-folded\nretry later",
+        'transport failed: Authorization: Digest username="synthetic-user", response="synthetic-response"\nretry later',
+        "gateway failed (Set-Cookie=synthetic-session; Path=/)\nretry later",
+        "request failed; X-API-Key=synthetic-api\nretry later",
+    ];
+    for (const [index, fixture] of fixtures.entries()) {
+        registry.record(String(index), "local", stats, undefined, fixture);
+    }
+    for (const consumer of registry.snapshot(1).consumers) {
+        expect(consumer.lastError).not.toMatch(/synthetic-|retry-folded/);
+        expect(consumer.lastError).toContain("[REDACTED]");
+        expect(consumer.lastError).toContain("retry later");
+    }
+});

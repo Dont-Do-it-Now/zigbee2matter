@@ -53,12 +53,18 @@ function diagnosticError(error: unknown): string {
                 '$1"[REDACTED]"',
             );
         }
-        message = message
-            .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
-            .replace(
-                /(^|[\r\n])([ \t]*(?:proxy-authorization|authorization|cookie|set-cookie|x-api-key)[ \t]*:[ \t]*)[^\r\n]*(?:(?:\r\n|\r|\n)[ \t]+[^\r\n]*)*/gi,
+        message = message.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@");
+        // A diagnostic often prefixes an unquoted HTTP header with
+        // "request failed: ". Keep the prefix and redact the complete
+        // value, including folded continuation lines. Skip the broader
+        // header scan when no candidate name is present.
+        if (/authorization|cookie|x-api-key/i.test(message)) {
+            message = message.replace(
+                /(^|[\r\n \t;,:(])([ \t]*(?:proxy-authorization|authorization|cookie|set-cookie|x-api-key)[ \t]*[:=][ \t]*)[^\r\n]*(?:(?:\r\n|\r|\n)[ \t]+[^\r\n]*)*/gi,
                 "$1$2[REDACTED]",
-            )
+            );
+        }
+        message = message
             .replace(/(\b(?:proxy-)?authorization[ \t]*[:=][ \t]*(?:bearer|basic)[ \t]+)[^\s,;]+/gi, "$1[REDACTED]")
             .replace(
                 /(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s,;]+)/gi,
