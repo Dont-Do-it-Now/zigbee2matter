@@ -1,7 +1,55 @@
 import {describe, expect, it} from "vitest";
-import {type PerformanceSample, recordPerformance, summarizeLatency, summarizeResources} from "../../../lib/quality/performance";
+import {
+    createPerformancePlan,
+    PERFORMANCE_PATHS,
+    PERFORMANCE_SCALES,
+    type PerformanceSample,
+    recordPerformance,
+    summarizeLatency,
+    summarizeResources,
+} from "../../../lib/quality/performance";
 
 describe("T070 performance contract", () => {
+    it("protects the runtime path and scale contract from caller mutation", () => {
+        const oldPath = PERFORMANCE_PATHS[0];
+        const oldScale = PERFORMANCE_SCALES[0];
+        try {
+            expect(Reflect.set(PERFORMANCE_PATHS, 0, "unplanned")).toBe(false);
+            expect(Reflect.set(PERFORMANCE_SCALES, 0, 999)).toBe(false);
+            expect(Reflect.deleteProperty(PERFORMANCE_PATHS, "1")).toBe(false);
+            expect(Reflect.set(PERFORMANCE_SCALES, "length", 0)).toBe(false);
+            expect(PERFORMANCE_PATHS).toEqual(["event", "routing", "scheduling"]);
+            expect(PERFORMANCE_SCALES).toEqual([50, 100, 250, 500]);
+            const plan = createPerformancePlan();
+            expect(plan.measurements).toEqual(
+                ["event", "routing", "scheduling"].flatMap((path) => [50, 100, 250, 500].map((scale) => ({path, scale, status: "NOT_RUN"}))),
+            );
+            expect(() => recordPerformance({path: "unplanned" as typeof oldPath, scale: 50, samples: [{latencyMs: 1}]})).toThrow();
+            expect(() => recordPerformance({path: "event", scale: 999 as typeof oldScale, samples: [{latencyMs: 1}]})).toThrow();
+            expect(recordPerformance({path: "event", scale: 50, samples: [{latencyMs: 1}]}).status).toBe("RECORDED");
+        } finally {
+            // Restore the old implementation if this regression test fails.
+            Reflect.set(PERFORMANCE_PATHS, 0, oldPath);
+            Reflect.set(PERFORMANCE_SCALES, 0, oldScale);
+        }
+    });
+
+    it("does not let one plan corrupt the shared metrics of later plans", () => {
+        const first = createPerformancePlan();
+        const original = [...first.metrics];
+        try {
+            expect(Reflect.set(first.metrics, 0, "unplanned")).toBe(false);
+            expect(Reflect.deleteProperty(first.metrics, "4")).toBe(false);
+            expect(Reflect.set(first.metrics, "length", 0)).toBe(false);
+            expect(createPerformancePlan().metrics).toEqual(["latency", "cpu", "ram", "failureRate", "rfTxCount"]);
+            // Per-plan measurements remain independent objects for consumers.
+            first.measurements[0].status = "RECORDED";
+            expect(createPerformancePlan().measurements[0].status).toBe("NOT_RUN");
+        } finally {
+            for (const [index, metric] of original.entries()) Reflect.set(first.metrics, index, metric);
+        }
+    });
+
     it("records latency and resource summaries without inventing samples", () => {
         const measurement = recordPerformance({
             path: "routing",

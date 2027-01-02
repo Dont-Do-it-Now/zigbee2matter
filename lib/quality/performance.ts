@@ -1,7 +1,9 @@
 /** T070 성능 측정 계약. 실제 benchmark 실행이나 장치 접근은 하지 않는다. */
 
-export const PERFORMANCE_PATHS = ["event", "routing", "scheduling"] as const;
-export const PERFORMANCE_SCALES = [50, 100, 250, 500] as const;
+// The exported plan contract must stay immutable for JavaScript callers too.
+// TypeScript's as const alone does not prevent runtime mutation.
+export const PERFORMANCE_PATHS = Object.freeze(["event", "routing", "scheduling"] as const);
+export const PERFORMANCE_SCALES = Object.freeze([50, 100, 250, 500] as const);
 
 export type PerformancePath = (typeof PERFORMANCE_PATHS)[number];
 export type PerformanceScale = (typeof PERFORMANCE_SCALES)[number];
@@ -68,7 +70,8 @@ export interface PerformanceRecordInput {
     notes?: ReadonlyArray<string>;
 }
 
-const METRICS = ["latency", "cpu", "ram", "failureRate", "rfTxCount"] as const;
+// Plans may share these fixed labels without letting one consumer alter another.
+const METRICS = Object.freeze(["latency", "cpu", "ram", "failureRate", "rfTxCount"] as const);
 
 /** 실행자가 채워야 하는 12개(path × scale) 측정 계획을 만든다. */
 export function createPerformancePlan(): PerformancePlan {
