@@ -135,7 +135,12 @@ export function summarizeResources(samples: ReadonlyArray<PerformanceSample>): R
     // Count and validate in one pass, without temporary per-metric arrays.
     for (let index = 0; index < samples.length; index++) {
         const sample = samples[index];
-        if (sample.failed === true) failures++;
+        if (sample === null || typeof sample !== "object" || Array.isArray(sample)) {
+            throw new Error("resource samples must be records");
+        }
+        const failed = sample.failed;
+        if (failed === true) failures++;
+        else if (failed !== undefined && failed !== false) throw new Error("resource failure indicators must be boolean");
         if (sample.cpuPercent !== undefined) {
             if (!Number.isFinite(sample.cpuPercent) || sample.cpuPercent < 0 || sample.cpuPercent > 100) {
                 throw new Error("resource samples must be finite non-negative numbers");

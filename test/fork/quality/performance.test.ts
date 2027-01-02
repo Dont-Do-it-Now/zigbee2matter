@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {recordPerformance, summarizeLatency, summarizeResources} from "../../../lib/quality/performance";
+import {type PerformanceSample, recordPerformance, summarizeLatency, summarizeResources} from "../../../lib/quality/performance";
 
 describe("T070 performance contract", () => {
     it("records latency and resource summaries without inventing samples", () => {
@@ -22,6 +22,26 @@ describe("T070 performance contract", () => {
         expect(() => summarizeLatency([])).toThrow();
         expect(() => summarizeResources([{latencyMs: 1, cpuPercent: 101}])).toThrow();
         expect(() => recordPerformance({path: "event", scale: 50, samples: []})).toThrow();
+    });
+
+    it("rejects malformed failure indicators instead of counting them as successful attempts", () => {
+        for (const failed of [null, "true", "false", 1, 0, [], {}]) {
+            const sample = {latencyMs: 1, failed} as unknown as PerformanceSample;
+            expect(() => summarizeResources([sample])).toThrow();
+            expect(() => recordPerformance({path: "event", scale: 50, samples: [sample]})).toThrow();
+        }
+        expect(summarizeResources([{latencyMs: 1}, {latencyMs: 1, failed: false}, {latencyMs: 1, failed: true}])).toMatchObject({
+            attempts: 3,
+            failures: 1,
+            failureRate: 1 / 3,
+        });
+    });
+
+    it("rejects non-record resource samples rather than inventing successful attempts", () => {
+        for (const sample of [null, 0, false, "sample", []]) {
+            expect(() => summarizeResources([sample as unknown as PerformanceSample])).toThrow();
+        }
+        expect(() => summarizeResources(new Array<PerformanceSample>(1))).toThrow();
     });
 
     it("averages only recorded metrics and preserves explicit zero values", () => {
