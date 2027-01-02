@@ -7,8 +7,12 @@ on:
       - "lib/api/**"
       - "lib/events/**"
       - "lib/quality/**"
+      - "lib/util/stringify.ts"
       - "test/fork/api/**"
       - "test/fork/quality/**"
+      - "test/stringify.test.ts"
+      - "test/vitest.config.mts"
+      - "test/vitest.fork.config.mts"
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/review-diagnostics.yml"
@@ -38,3 +42,5 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify pure diagnostic and resource summaries
         run: pnpm exec vitest run --config ./test/vitest.fork.config.mts test/fork/api/diagnostics.test.ts test/fork/quality/performance.test.ts
+      - name: Verify stable numeric typed-array JSON
+        run: pnpm exec vitest run --config ./test/vitest.config.mts test/stringify.test.ts
