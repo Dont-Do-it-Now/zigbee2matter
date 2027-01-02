@@ -13,6 +13,53 @@ export interface DiagnosticSnapshot {
     consumers: ConsumerDiagnostic[];
 }
 
+const ERROR_INPUT_LIMIT = 2048;
+const ERROR_MESSAGE_LIMIT = 512;
+
+function safePrefix(value: string, limit: number): string {
+    if (value.length <= limit) return value;
+    let end = limit;
+    const before = value.charCodeAt(end - 1);
+    const after = value.charCodeAt(end);
+    if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
+    return value.slice(0, end);
+}
+
+function diagnosticError(error: unknown): string {
+    let message: string;
+    try {
+        if (typeof error === "string") message = error;
+        else if (error instanceof Error) {
+            const detail: unknown = error.message;
+            if (typeof detail !== "string") return "Unknown diagnostic error";
+            message = detail;
+        } else if (error === null || (typeof error !== "object" && typeof error !== "function")) message = String(error);
+        else return "Unknown diagnostic error";
+    } catch {
+        return "Unknown diagnostic error";
+    }
+
+    // Bound diagnostic processing and remove common explicit credential
+    // fields. This is a display safeguard, not a general secret detector.
+    const truncated = message.length > ERROR_INPUT_LIMIT;
+    message = safePrefix(message, ERROR_INPUT_LIMIT);
+    if (message.includes(":") || message.includes("=")) {
+        message = message
+            .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
+            .replace(
+                /(^|[\r\n])([ \t]*(?:proxy-authorization|authorization|cookie|set-cookie|x-api-key)[ \t]*:[ \t]*)[^\r\n]*(?:(?:\r\n|\r|\n)[ \t]+[^\r\n]*)*/gi,
+                "$1$2[REDACTED]",
+            )
+            .replace(/(\b(?:proxy-)?authorization[ \t]*[:=][ \t]*(?:bearer|basic)[ \t]+)[^\s,;]+/gi, "$1[REDACTED]")
+            .replace(
+                /(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s,;]+)/gi,
+                "$1[REDACTED]",
+            );
+    }
+    if (truncated || message.length > ERROR_MESSAGE_LIMIT) return `${safePrefix(message, ERROR_MESSAGE_LIMIT - 1)}…`;
+    return message;
+}
+
 export class DiagnosticRegistry {
     private readonly consumers = new Map<string, ConsumerDiagnostic>();
 
@@ -30,7 +77,7 @@ export class DiagnosticRegistry {
             dropped,
             errors,
             ...(latencyMs === undefined ? {} : {latencyMs}),
-            ...(error === undefined ? {} : {lastError: error instanceof Error ? error.message : String(error)}),
+            ...(error === undefined ? {} : {lastError: diagnosticError(error)}),
         });
     }
 

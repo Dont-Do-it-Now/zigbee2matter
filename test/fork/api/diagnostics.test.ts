@@ -5,9 +5,14 @@ describe("offline diagnostic snapshot", () => {
     it("records only validated counter fields and the explicit identity", () => {
         const registry = new DiagnosticRegistry();
         const stats = {
-            queued: 3, dropped: 1, errors: 0,
-            id: "unexpected", platform: "wrong", latencyMs: -1,
-            lastError: "unexpected", extra: {fixture: true},
+            queued: 3,
+            dropped: 1,
+            errors: 0,
+            id: "unexpected",
+            platform: "wrong",
+            latencyMs: -1,
+            lastError: "unexpected",
+            extra: {fixture: true},
         };
         registry.record("fixture", "local", stats, 2, new Error("synthetic"));
         expect(registry.snapshot(1)).toEqual({
@@ -19,7 +24,13 @@ describe("offline diagnostic snapshot", () => {
     it("reads each counter once so the recorded value is the validated value", () => {
         const registry = new DiagnosticRegistry();
         let reads = 0;
-        const stats = {get queued() { return ++reads === 1 ? 3 : -7; }, dropped: 0, errors: 0};
+        const stats = {
+            get queued() {
+                return ++reads === 1 ? 3 : -7;
+            },
+            dropped: 0,
+            errors: 0,
+        };
         registry.record("fixture", "local", stats);
         expect(reads).toBe(1);
         expect(registry.snapshot(1).consumers[0]?.queued).toBe(3);
@@ -33,4 +44,53 @@ describe("offline diagnostic snapshot", () => {
         expect(() => registry.record("fixture", "local", {queued: -1, dropped: 1, errors: 0})).toThrow();
         expect(registry.snapshot(2).consumers[0]?.queued).toBe(2);
     });
+});
+
+it("redacts explicit credentials from bounded error diagnostics", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 1, dropped: 0, errors: 1};
+    registry.record(
+        "fixture",
+        "local",
+        stats,
+        1,
+        new Error(
+            "failed https://fixture:private-value@example.invalid/path\nAuthorization: Bearer private-token\r\n folded-token\nCookie: sid=private-cookie\nretry later",
+        ),
+    );
+    const message = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(message).toContain("retry later");
+    expect(message).toContain("example.invalid/path");
+    expect(message).not.toMatch(/private-|folded-token/);
+    expect(message).toContain("[REDACTED]");
+});
+
+it("does not invoke arbitrary object conversion or lose valid counters", () => {
+    const registry = new DiagnosticRegistry();
+    registry.record("fixture", "local", {queued: 4, dropped: 1, errors: 2}, undefined, {
+        toString() {
+            throw new Error("synthetic conversion must not run");
+        },
+    });
+    expect(registry.snapshot(1).consumers[0]).toMatchObject({queued: 4, dropped: 1, errors: 2, lastError: "Unknown diagnostic error"});
+});
+
+it("bounds huge error strings without cutting an emoji surrogate", () => {
+    const registry = new DiagnosticRegistry();
+    const fixture = `${"a".repeat(510)}😀${"long".repeat(1000)}`;
+    registry.record("fixture", "local", {queued: 1, dropped: 0, errors: 1}, undefined, fixture);
+    const value = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(value.length).toBeLessThanOrEqual(512);
+    expect(value.endsWith("…")).toBe(true);
+    expect(Buffer.from(value, "utf8").toString("utf8")).toBe(value);
+});
+
+it("preserves ordinary error details and masks explicit inline assignments", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    registry.record("plain", "local", stats, undefined, "ordinary\nnext line");
+    registry.record("secret", "local", stats, undefined, 'request password="fixture value" api_key=private-key');
+    const entries = registry.snapshot(1).consumers;
+    expect(entries[0]?.lastError).toBe("ordinary\nnext line");
+    expect(entries[1]?.lastError).not.toMatch(/fixture value|private-key/);
 });
