@@ -151,3 +151,17 @@ it("fails closed for structured credential arrays rather than exposing their val
     expect(message).toContain("request failed");
     expect(message).not.toMatch(/synthetic-secret|synthetic-value/);
 });
+
+it("rejects non-string diagnostic identities without retaining arbitrary metadata", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 2, dropped: 0, errors: 0};
+    registry.record("fixture", "local", stats);
+    const metadata = {privateFixture: "synthetic-secret"};
+    expect(() => registry.record(metadata as unknown as string, "local", stats)).toThrow("diagnostic id");
+    expect(() => registry.record("fixture", metadata as unknown as string, stats)).toThrow("diagnostic platform");
+    expect(() => registry.record("", "local", stats)).toThrow("diagnostic id");
+    expect(registry.snapshot(1)).toEqual({
+        generatedAt: 1,
+        consumers: [{id: "fixture", platform: "local", queued: 2, dropped: 0, errors: 0}],
+    });
+});

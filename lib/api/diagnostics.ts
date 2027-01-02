@@ -76,7 +76,8 @@ export class DiagnosticRegistry {
     private readonly consumers = new Map<string, ConsumerDiagnostic>();
 
     record(id: string, platform: string, stats: PlatformConsumerStats, latencyMs?: number, error?: unknown): void {
-        if (!id) throw new Error("diagnostic id is required");
+        if (typeof id !== "string" || !id) throw new Error("diagnostic id is required");
+        if (typeof platform !== "string") throw new Error("diagnostic platform must be a string");
         const {queued, dropped, errors} = stats;
         if (![queued, dropped, errors].every((value) => Number.isSafeInteger(value) && value >= 0)) {
             throw new Error("diagnostic counters must be non-negative safe integers");
