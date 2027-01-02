@@ -120,7 +120,11 @@ export function summarizeLatency(samples: ReadonlyArray<number>): LatencySummary
 
 /** 수집된 시도 표본의 자원·RF·실패율을 요약한다. */
 export function summarizeResources(samples: ReadonlyArray<PerformanceSample>): ResourceSummary {
-    if (samples.length === 0) {
+    return summarizeResourceSamples(samples, samples.length);
+}
+
+function summarizeResourceSamples(samples: ReadonlyArray<PerformanceSample>, sampleCount: number, latencies?: number[]): ResourceSummary {
+    if (sampleCount === 0) {
         throw new Error("resource samples must not be empty");
     }
 
@@ -129,79 +133,88 @@ export function summarizeResources(samples: ReadonlyArray<PerformanceSample>): R
     let cpuCount = 0;
     let ramSum = 0;
     let ramCount = 0;
+    let overflowRamMean = 0;
     let rfTotal = 0;
     let rfCount = 0;
 
-    // Count and validate in one pass, without temporary per-metric arrays.
-    for (let index = 0; index < samples.length; index++) {
+    // Observe each record and metric once. A getter or changing record
+    // must not substitute an unvalidated value after a successful check.
+    // Optional latency capture uses the same row, not a second traversal.
+    for (let index = 0; index < sampleCount; index++) {
         const sample = samples[index];
         if (sample === null || typeof sample !== "object" || Array.isArray(sample)) {
             throw new Error("resource samples must be records");
         }
+        if (latencies !== undefined) latencies[index] = sample.latencyMs;
         const failed = sample.failed;
         if (failed === true) failures++;
         else if (failed !== undefined && failed !== false) throw new Error("resource failure indicators must be boolean");
-        if (sample.cpuPercent !== undefined) {
-            if (!Number.isFinite(sample.cpuPercent) || sample.cpuPercent < 0 || sample.cpuPercent > 100) {
+        const cpuPercent = sample.cpuPercent;
+        if (cpuPercent !== undefined) {
+            if (!Number.isFinite(cpuPercent) || cpuPercent < 0 || cpuPercent > 100) {
                 throw new Error("resource samples must be finite non-negative numbers");
             }
-            cpuSum += sample.cpuPercent;
+            cpuSum += cpuPercent;
             cpuCount++;
         }
-        if (sample.ramMb !== undefined) {
-            if (!Number.isFinite(sample.ramMb) || sample.ramMb < 0) {
+        const ramMb = sample.ramMb;
+        if (ramMb !== undefined) {
+            if (!Number.isFinite(ramMb) || ramMb < 0) {
                 throw new Error("resource samples must be finite non-negative numbers");
             }
-            ramSum += sample.ramMb;
             ramCount++;
+            const nextSum = ramSum + ramMb;
+            if (nextSum === Number.POSITIVE_INFINITY) {
+                if (ramSum === Number.POSITIVE_INFINITY) {
+                    overflowRamMean += (ramMb - overflowRamMean) / ramCount;
+                } else {
+                    // Switch only on overflow. The preceding sum is still
+                    // finite, so use its mean and the already validated new
+                    // value without rereading any sample.
+                    const previousMean = ramSum / (ramCount - 1);
+                    overflowRamMean = previousMean + (ramMb - previousMean) / ramCount;
+                }
+            }
+            ramSum = nextSum;
         }
-        if (sample.rfTxCount !== undefined) {
-            if (!Number.isSafeInteger(sample.rfTxCount) || sample.rfTxCount < 0) {
+        const rfTxCount = sample.rfTxCount;
+        if (rfTxCount !== undefined) {
+            if (!Number.isSafeInteger(rfTxCount) || rfTxCount < 0) {
                 throw new Error("resource count samples must be non-negative safe integers");
             }
-            rfTotal += sample.rfTxCount;
+            rfTotal += rfTxCount;
             if (!Number.isSafeInteger(rfTotal)) throw new Error("resource count total exceeds safe integer range");
             rfCount++;
         }
     }
 
-    // Ordinary samples keep the original arithmetic mean. If large finite
-    // values overflow their sum, calculate the mean incrementally instead.
-    let ramMean = ramCount === 0 ? undefined : ramSum / ramCount;
-    if (ramMean === Number.POSITIVE_INFINITY) {
-        ramMean = 0;
-        let count = 0;
-        for (let index = 0; index < samples.length; index++) {
-            const {ramMb} = samples[index];
-            if (ramMb !== undefined) {
-                count++;
-                ramMean += (ramMb - ramMean) / count;
-            }
-        }
-    }
-
     return {
         cpuPercent: cpuCount === 0 ? undefined : cpuSum / cpuCount,
-        ramMb: ramMean,
+        ramMb: ramCount === 0 ? undefined : ramSum === Number.POSITIVE_INFINITY ? overflowRamMean : ramSum / ramCount,
         rfTxCount: rfCount === 0 ? undefined : rfTotal,
-        attempts: samples.length,
+        attempts: sampleCount,
         failures,
-        failureRate: failures / samples.length,
+        failureRate: failures / sampleCount,
     };
 }
 
 /** 실행자가 수집한 표본을 검증된 RECORDED 측정값으로 변환한다. 장치나 프로세스를 실행하지 않는다. */
 export function recordPerformance(input: PerformanceRecordInput): PerformanceMeasurement {
-    if (!PERFORMANCE_PATHS.includes(input.path) || !PERFORMANCE_SCALES.includes(input.scale)) {
+    const {path, scale} = input;
+    if (!PERFORMANCE_PATHS.includes(path) || !PERFORMANCE_SCALES.includes(scale)) {
         throw new Error("unknown performance path or scale");
     }
+    const samples = input.samples;
+    const sampleCount = samples.length;
+    const latencies = new Array<number>(sampleCount);
+    const resources = summarizeResourceSamples(samples, sampleCount, latencies);
 
     return {
-        path: input.path,
-        scale: input.scale,
+        path,
+        scale,
         status: "RECORDED",
-        latency: summarizeLatency(input.samples.map((sample) => sample.latencyMs)),
-        resources: summarizeResources(input.samples),
+        latency: summarizeLatency(latencies),
+        resources,
         environment: input.environment,
         notes: input.notes,
     };

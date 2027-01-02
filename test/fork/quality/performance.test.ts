@@ -140,4 +140,104 @@ describe("T070 performance contract", () => {
             failureRate: failures / samples.length,
         });
     });
+
+    it("aggregates exactly the resource field values that were validated", () => {
+        let cpuReads = 0;
+        let ramReads = 0;
+        let rfReads = 0;
+        let failureReads = 0;
+        const sample: PerformanceSample = {
+            latencyMs: 5,
+            get cpuPercent() {
+                return ++cpuReads <= 4 ? 25 : 101;
+            },
+            get ramMb() {
+                return ++ramReads <= 3 ? 50 : -1;
+            },
+            get rfTxCount() {
+                return ++rfReads <= 3 ? 3 : -9;
+            },
+            get failed() {
+                return ++failureReads !== 1;
+            },
+        };
+        expect(summarizeResources([sample])).toEqual({
+            cpuPercent: 25,
+            ramMb: 50,
+            rfTxCount: 3,
+            attempts: 1,
+            failures: 0,
+            failureRate: 0,
+        });
+        expect([cpuReads, ramReads, rfReads, failureReads]).toEqual([1, 1, 1, 1]);
+    });
+
+    it("keeps a finite overflow-safe RAM mean without re-reading resource properties", () => {
+        let firstReads = 0;
+        let secondReads = 0;
+        const first = {
+            latencyMs: 1,
+            get ramMb() {
+                return ++firstReads <= 4 ? Number.MAX_VALUE : Number.NaN;
+            },
+        };
+        const second = {
+            latencyMs: 2,
+            get ramMb() {
+                return ++secondReads <= 4 ? Number.MAX_VALUE / 2 : Number.NaN;
+            },
+        };
+        expect(summarizeResources([first, {latencyMs: 3}, second]).ramMb).toBe(Number.MAX_VALUE * 0.75);
+        expect([firstReads, secondReads]).toEqual([1, 1]);
+    });
+
+    it("records latency and resources from the same validated sample records and identity", () => {
+        let rowReads = 0;
+        let listReads = 0;
+        let pathReads = 0;
+        let scaleReads = 0;
+        const samples = [{latencyMs: 5, cpuPercent: 10, failed: false}];
+        Object.defineProperty(samples, "0", {
+            get() {
+                return ++rowReads === 1 ? {latencyMs: 5, cpuPercent: 10, failed: false} : {latencyMs: 999, cpuPercent: 90, failed: true};
+            },
+        });
+        const result = recordPerformance({
+            get path() {
+                return ++pathReads === 1 ? "event" : "routing";
+            },
+            get scale() {
+                return ++scaleReads === 1 ? 50 : 500;
+            },
+            get samples() {
+                listReads++;
+                return samples;
+            },
+        });
+        expect(result).toMatchObject({
+            path: "event",
+            scale: 50,
+            latency: {sampleCount: 1, p50: 5, p95: 5, p99: 5},
+            resources: {attempts: 1, failures: 0, failureRate: 0, cpuPercent: 10},
+        });
+        expect([rowReads, listReads, pathReads, scaleReads]).toEqual([1, 1, 1, 1]);
+    });
+
+    it("uses a finite stable mean for multiple large samples after overflow", () => {
+        let seed = 5521;
+        for (let trial = 0; trial < 1000; trial++) {
+            const normalized = Array.from({length: 8}, () => {
+                seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+                return (seed % 1000) / 1000;
+            });
+            normalized[0] = 1;
+            normalized[1] = 1;
+            const samples = normalized.map((value) => ({latencyMs: 1, ramMb: value * Number.MAX_VALUE}));
+            const expected = normalized.reduce((sum, value) => sum + value, 0) / normalized.length;
+            const mean = summarizeResources(samples).ramMb;
+            expect(typeof mean).toBe("number");
+            expect(Number.isFinite(mean)).toBe(true);
+            expect(Math.abs((mean ?? 0) / Number.MAX_VALUE - expected)).toBeLessThan(2e-15);
+        }
+    });
 });
