@@ -219,3 +219,126 @@ it("masks unquoted inline HTTP header values and folded continuations", () => {
         expect(consumer.lastError).toContain("retry later");
     }
 });
+
+it("redacts recognized structured credential keys written with JSON unicode escapes", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    const fixture = String.raw`request failed {"\u0041uthorization":"Bearer synthetic-auth","Cook\u0069e":"sid=synthetic-cookie","X\u002dAPI\u002dKey":"synthetic-api","access\u005ftoken":"synthetic-token","r\u0065ason":"offline"}`;
+    registry.record("fixture", "local", stats, undefined, fixture);
+    const result = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(result).not.toMatch(/synthetic-auth|synthetic-cookie|synthetic-api|synthetic-token/);
+    expect(result).toContain("[REDACTED]");
+    expect(result).toContain(String.raw`"r\u0065ason":"offline"`);
+});
+
+it("preserves unrelated escaped text and fails closed for escaped structured credential containers", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    const ordinary = String.raw`{"r\u0065ason":"literal \u0061","co\\u006fkie":"ordinary fixture"}`;
+    registry.record("ordinary", "local", stats, undefined, ordinary);
+    registry.record(
+        "array",
+        "local",
+        stats,
+        undefined,
+        String.raw`request failed {"Set\u002dCookie":["sid=synthetic-secret","other=synthetic-value"],"reason":"offline"}`,
+    );
+    const [ordinaryEntry, arrayEntry] = registry.snapshot(1).consumers;
+    expect(ordinaryEntry?.lastError).toBe(ordinary);
+    expect(arrayEntry?.lastError).toContain("request failed");
+    expect(arrayEntry?.lastError).not.toMatch(/synthetic-secret|synthetic-value/);
+});
+
+it("handles ordinary JSON whitespace around escaped and literal credential delimiters", () => {
+    const registry = new DiagnosticRegistry();
+    registry.record(
+        "fixture",
+        "local",
+        {queued: 0, dropped: 0, errors: 1},
+        undefined,
+        String.raw`{
+  "Cook\u0069e"
+  :
+  "sid=synthetic-cookie",
+  "Authorization"
+  :
+  "Bearer synthetic-auth",
+  "reason": "offline"
+}`,
+    );
+    const result = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(result).not.toMatch(/synthetic-cookie|synthetic-auth/);
+    expect(result).toContain('"reason": "offline"');
+});
+
+it("does not canonicalize a distinct escaped key with trailing line separator", () => {
+    const registry = new DiagnosticRegistry();
+    const fixture = String.raw`{"Cook\u0069e\u000a":"ordinary fixture","reason":"offline"}`;
+    registry.record("fixture", "local", {queued: 0, dropped: 0, errors: 1}, undefined, fixture);
+    expect(registry.snapshot(1).consumers[0]?.lastError).toBe(fixture);
+});
+
+it("redacts credential scalars and preserves valid ordinary structured siblings", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    registry.record(
+        "scalars",
+        "local",
+        stats,
+        undefined,
+        String.raw`{"Cook\u0069e":123456789,"Authorization":true,"X-API-Key":-987654321.25,"reason":"offline"}`,
+    );
+    const result = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(result).not.toMatch(/123456789|987654321|:true/);
+    expect(result).toContain('"reason":"offline"');
+});
+
+it("fails closed on an explicitly named malformed structured credential value", () => {
+    const registry = new DiagnosticRegistry();
+    registry.record(
+        "fixture",
+        "local",
+        {queued: 0, dropped: 0, errors: 1},
+        undefined,
+        String.raw`request failed {"Cook\u0069e":synthetic-cookie, synthetic-tail}`,
+    );
+    const result = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(result).toContain("request failed");
+    expect(result).not.toMatch(/synthetic-cookie|synthetic-tail/);
+});
+
+it("redacts every supported explicit credential name even when every ASCII key unit is escaped", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    const names = [
+        "Authorization",
+        "Proxy-Authorization",
+        "Cookie",
+        "Set-Cookie",
+        "X-API-Key",
+        "api_key",
+        "access-token",
+        "refreshToken",
+        "client_secret",
+        "password",
+        "passwd",
+    ];
+    for (const [index, name] of names.entries()) {
+        const escaped = Array.from(name, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+        registry.record(String(index), "local", stats, undefined, `{"${escaped}":"synthetic-value","reason":"offline"}`);
+    }
+    for (const record of registry.snapshot(1).consumers) {
+        expect(record.lastError).not.toContain("synthetic-value");
+        expect(record.lastError).toContain('"reason":"offline"');
+    }
+});
+
+it("fails closed when a bounded diagnostic truncates an escaped credential value", () => {
+    const registry = new DiagnosticRegistry();
+    const fixture = String.raw`request failed {"Cook\u0069e":"sid=synthetic-secret` + "x".repeat(3000);
+    registry.record("fixture", "local", {queued: 0, dropped: 0, errors: 1}, undefined, fixture);
+    const result = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(result).not.toContain("synthetic-secret");
+    expect(result.length).toBeLessThanOrEqual(512);
+    expect(result.endsWith("…")).toBe(true);
+});

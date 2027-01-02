@@ -25,6 +25,29 @@ function safePrefix(value: string, limit: number): string {
     return value.slice(0, end);
 }
 
+// The existing explicit-field redaction treats key names literally.
+// JSON permits escaped code units within a quoted key, so normalize only
+// recognized credential keys (never arbitrary values or other key names).
+const structuredCredentialName =
+    /^(?:proxy-authorization|authorization|cookie|set-cookie|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)$(?![\s\S])/i;
+
+function normalizeEscapedCredentialKeys(message: string): string {
+    // All recognized names are ASCII letters, hyphens and underscores.
+    // Only inspect key-shaped tokens containing at least one unicode
+    // escape; a literal backslash-u, escaped value, or unrelated quoted
+    // text never needs a JSON parse.
+    return message.replace(/"[A-Za-z_-]*(?:\\u[0-9A-Fa-f]{4}[A-Za-z_-]*)+"(?=[ \t\r\n]*:)/g, (token: string) => {
+        try {
+            // Only a single bounded, quoted JSON token is parsed; no
+            // object conversion, reviver, evaluation or recursive walk.
+            const name: unknown = JSON.parse(token);
+            return typeof name === "string" && structuredCredentialName.test(name) ? `"${name}"` : token;
+        } catch {
+            return token;
+        }
+    });
+}
+
 function diagnosticError(error: unknown): string {
     let message: string;
     try {
@@ -45,11 +68,12 @@ function diagnosticError(error: unknown): string {
     message = safePrefix(message, ERROR_INPUT_LIMIT);
     if (message.includes(":") || message.includes("=")) {
         if (message.includes('"') || message.includes("'")) {
-            // Credential containers may contain nested or truncated values.
-            // In that case redact the remaining diagnostic rather than
-            // guessing where an untrusted structured value ends.
+            if (message.includes("\\u")) message = normalizeEscapedCredentialKeys(message);
+            // Preserve siblings for a complete quoted value or JSON
+            // scalar. Containers, malformed and truncated values instead
+            // redact the remaining diagnostic; their boundary is unknown.
             message = message.replace(
-                /(["'](?:proxy-authorization|authorization|cookie|set-cookie|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)["'][ \t]*:[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[[{][\s\S]*)/gi,
+                /(["'](?:proxy-authorization|authorization|cookie|set-cookie|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)["'][ \t\r\n]*:[ \t\r\n]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)(?=[ \t\r\n]*(?:[,}\]]|$))|[\s\S]*)/gi,
                 '$1"[REDACTED]"',
             );
         }
