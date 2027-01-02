@@ -1,4 +1,4 @@
-import {describe, expect, it} from "vitest";
+import {describe, expect, it, vi} from "vitest";
 import {DiagnosticRegistry} from "../../../lib/api/diagnostics";
 
 describe("offline diagnostic snapshot", () => {
@@ -164,4 +164,39 @@ it("rejects non-string diagnostic identities without retaining arbitrary metadat
         generatedAt: 1,
         consumers: [{id: "fixture", platform: "local", queued: 2, dropped: 0, errors: 0}],
     });
+});
+
+it("keeps ordered independent diagnostic snapshots and exact optional fields on updates", () => {
+    const registry = new DiagnosticRegistry();
+    const expected = [];
+    for (let i = 0; i < 1000; i++) {
+        const id = `fixture-${i}`;
+        registry.record(id, "local", {queued: i, dropped: 0, errors: 0}, 0, "first");
+        expected.push({id, platform: "local", queued: i, dropped: 0, errors: 0, latencyMs: 0, lastError: "first"});
+    }
+    registry.record("fixture-2", "local", {queued: 7, dropped: 1, errors: 0});
+    Object.assign(expected[2]!, {queued: 7, dropped: 1});
+    delete (expected[2] as Partial<(typeof expected)[number]>).latencyMs;
+    delete (expected[2] as Partial<(typeof expected)[number]>).lastError;
+    const snapshot = registry.snapshot(1);
+    expect(snapshot.consumers).toEqual(expected);
+    expect(JSON.stringify(snapshot.consumers)).toBe(JSON.stringify(expected));
+    snapshot.consumers[2]!.queued = 999;
+    snapshot.consumers.reverse();
+    expect(registry.snapshot(2).consumers).toEqual(expected);
+});
+
+it("validates counters without constructing a temporary every-array", () => {
+    const registry = new DiagnosticRegistry();
+    const every = vi.spyOn(Array.prototype, "every");
+    every.mockClear();
+    let calls = -1;
+    try {
+        registry.record("fixture", "local", {queued: 1, dropped: 2, errors: 3});
+        calls = every.mock.calls.length;
+    } finally {
+        every.mockRestore();
+    }
+    expect(calls).toBe(0);
+    expect(registry.snapshot(1).consumers[0]).toMatchObject({queued: 1, dropped: 2, errors: 3});
 });

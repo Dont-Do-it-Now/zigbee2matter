@@ -72,6 +72,29 @@ function diagnosticError(error: unknown): string {
     return message;
 }
 
+function validCounter(value: number): boolean {
+    return Number.isSafeInteger(value) && value >= 0;
+}
+
+function consumerRecord(
+    id: string,
+    platform: string,
+    queued: number,
+    dropped: number,
+    errors: number,
+    latencyMs?: number,
+    lastError?: string,
+): ConsumerDiagnostic {
+    // Stable literal shapes avoid temporary spread objects and additional
+    // hidden-class transitions when optional fields are present.
+    if (latencyMs === undefined) {
+        return lastError === undefined ? {id, platform, queued, dropped, errors} : {id, platform, queued, dropped, errors, lastError};
+    }
+    return lastError === undefined
+        ? {id, platform, queued, dropped, errors, latencyMs}
+        : {id, platform, queued, dropped, errors, latencyMs, lastError};
+}
+
 export class DiagnosticRegistry {
     private readonly consumers = new Map<string, ConsumerDiagnostic>();
 
@@ -79,23 +102,23 @@ export class DiagnosticRegistry {
         if (typeof id !== "string" || !id) throw new Error("diagnostic id is required");
         if (typeof platform !== "string") throw new Error("diagnostic platform must be a string");
         const {queued, dropped, errors} = stats;
-        if (![queued, dropped, errors].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+        if (!validCounter(queued) || !validCounter(dropped) || !validCounter(errors)) {
             throw new Error("diagnostic counters must be non-negative safe integers");
         }
         if (latencyMs !== undefined && (!Number.isFinite(latencyMs) || latencyMs < 0)) throw new Error("diagnostic latency must be non-negative");
-        this.consumers.set(id, {
+        this.consumers.set(
             id,
-            platform,
-            queued,
-            dropped,
-            errors,
-            ...(latencyMs === undefined ? {} : {latencyMs}),
-            ...(error === undefined ? {} : {lastError: diagnosticError(error)}),
-        });
+            consumerRecord(id, platform, queued, dropped, errors, latencyMs, error === undefined ? undefined : diagnosticError(error)),
+        );
     }
 
     snapshot(now = Date.now()): DiagnosticSnapshot {
         if (!Number.isSafeInteger(now) || now < 0) throw new Error("diagnostic clock must be a non-negative safe integer");
-        return {generatedAt: now, consumers: [...this.consumers.values()].map((consumer) => ({...consumer}))};
+        const consumers = new Array<ConsumerDiagnostic>(this.consumers.size);
+        let index = 0;
+        for (const {id, platform, queued, dropped, errors, latencyMs, lastError} of this.consumers.values()) {
+            consumers[index++] = consumerRecord(id, platform, queued, dropped, errors, latencyMs, lastError);
+        }
+        return {generatedAt: now, consumers};
     }
 }
