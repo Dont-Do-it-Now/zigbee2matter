@@ -86,13 +86,27 @@ export function createPerformancePlan(): PerformancePlan {
 /** 기록된 latency 표본으로 nearest-rank p50/p95/p99를 계산한다. */
 export function summarizeLatency(samples: ReadonlyArray<number>): LatencySummary {
     if (samples.length === 0) throw new Error("latency samples must be finite non-negative numbers");
+    // Validate every sample even if its order permits a direct read. Native
+    // Float64Array numeric sorting avoids a JS comparator on large unsorted
+    // inputs. Retain the original stable zero ordering for -0.
+    const useTypedSort = samples.length >= 1024;
+    let ordered = true;
+    let hasNegativeZero = false;
+    let previous = Number.NEGATIVE_INFINITY;
     for (let index = 0; index < samples.length; index++) {
         // Indexed access also rejects holes in a sparse array.
         const value = samples[index];
         if (!Number.isFinite(value) || value < 0) throw new Error("latency samples must be finite non-negative numbers");
+        if (ordered && value < previous) ordered = false;
+        previous = value;
+        if (useTypedSort && value === 0 && Object.is(value, -0)) hasNegativeZero = true;
     }
 
-    const sorted = [...samples].sort((left, right) => left - right);
+    const sorted = ordered
+        ? samples
+        : useTypedSort && !hasNegativeZero
+          ? Float64Array.from(samples).sort()
+          : [...samples].sort((left, right) => left - right);
     const percentile = (ratio: number): number => sorted[Math.max(0, Math.ceil(sorted.length * ratio) - 1)];
 
     return {

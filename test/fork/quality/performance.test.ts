@@ -57,7 +57,12 @@ describe("T070 performance contract", () => {
 
     it("keeps the mean of finite memory samples finite even when their sum overflows", () => {
         const max = Number.MAX_VALUE;
-        expect(summarizeResources([{latencyMs: 1, ramMb: max}, {latencyMs: 2, ramMb: max}]).ramMb).toBe(max);
+        expect(
+            summarizeResources([
+                {latencyMs: 1, ramMb: max},
+                {latencyMs: 2, ramMb: max},
+            ]).ramMb,
+        ).toBe(max);
         expect(summarizeResources([{latencyMs: 1, ramMb: max}, {latencyMs: 2}, {latencyMs: 3, ramMb: max / 2}]).ramMb).toBe(max * 0.75);
     });
 
@@ -65,6 +70,29 @@ describe("T070 performance contract", () => {
         const sparse = new Array<number>(3);
         sparse[0] = 1;
         expect(() => summarizeLatency(sparse)).toThrow();
+    });
+
+    it("preserves exact nearest-rank values for sorted, shuffled, duplicate and signed-zero inputs", () => {
+        let seed = 123;
+        for (const length of [1, 64, 1023, 1024, 4096, 10000]) {
+            const fixture = Array.from({length}, () => {
+                seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+                return (seed % 1000) / 23;
+            });
+            const sorted = [...fixture].sort((a, b) => a - b);
+            const zeros = fixture.map((x, i) => (i % 2 === 0 ? (i % 4 === 0 ? -0 : 0) : x));
+            for (const values of [fixture, sorted, [...sorted].reverse(), zeros]) {
+                const input = Object.freeze([...values]);
+                const reference = [...input].sort((a, b) => a - b);
+                const expected = (ratio: number) => reference[Math.ceil(reference.length * ratio) - 1];
+                const result = summarizeLatency(input);
+                expect(result).toEqual({sampleCount: input.length, unit: "ms", p50: expected(0.5), p95: expected(0.95), p99: expected(0.99)});
+                expect(input).toEqual(values);
+            }
+        }
+        const invalid = Array.from({length: 2048}, () => 0);
+        invalid[2047] = Number.POSITIVE_INFINITY;
+        expect(() => summarizeLatency(invalid)).toThrow();
     });
 
     it("matches the reference arithmetic on a deterministic partial-sample fixture without mutation", () => {
