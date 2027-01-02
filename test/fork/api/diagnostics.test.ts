@@ -342,3 +342,50 @@ it("fails closed when a bounded diagnostic truncates an escaped credential value
     expect(result.length).toBeLessThanOrEqual(512);
     expect(result.endsWith("…")).toBe(true);
 });
+
+it("fails closed for unquoted credential containers and unterminated multiline strings", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    const fixtures = [
+        'request failed {password: {value: "synthetic-secret", kind: "synthetic-tail"}, reason: "offline"}',
+        "request failed client_secret=[synthetic-secret, synthetic-tail]",
+        'request failed access_token="synthetic-secret\nsynthetic-tail',
+        "request failed refreshToken='synthetic-secret\r\nsynthetic-tail",
+    ];
+    for (const [index, fixture] of fixtures.entries()) {
+        registry.record(String(index), "local", stats, undefined, fixture);
+    }
+    for (const consumer of registry.snapshot(1).consumers) {
+        expect(consumer.lastError).toContain("request failed");
+        expect(consumer.lastError).toContain("[REDACTED]");
+        expect(consumer.lastError).not.toMatch(/synthetic-secret|synthetic-tail/);
+    }
+});
+
+it("masks explicit indented credential values and block scalars but preserves the next ordinary line", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    for (const [index, fixture] of [
+        "request failed: password:\n  synthetic-secret\n  synthetic-tail\nretry later",
+        "request failed: client_secret: |-\r\n  synthetic-secret\r\n  synthetic-tail\r\nretry later",
+        "request failed: access_token: >2-\n  synthetic-secret\n  synthetic-tail\nretry later",
+        "request failed: refreshToken: |+\n\n  synthetic-secret\n\n  synthetic-tail\nretry later",
+    ].entries()) {
+        registry.record(String(index), "local", stats, undefined, fixture);
+    }
+    for (const consumer of registry.snapshot(1).consumers) {
+        expect(consumer.lastError).not.toMatch(/synthetic-secret|synthetic-tail/);
+        expect(consumer.lastError).toContain("[REDACTED]");
+        expect(consumer.lastError).toContain("retry later");
+    }
+});
+
+it("preserves complete inline quoted values and ordinary multiline details", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    registry.record("quoted", "local", stats, undefined, 'request password="synthetic-secret" retry later');
+    registry.record("ordinary", "local", stats, undefined, "request options: {value: [fixture, detail]}\nretry later");
+    const [quoted, ordinary] = registry.snapshot(1).consumers;
+    expect(quoted?.lastError).toBe("request password=[REDACTED] retry later");
+    expect(ordinary?.lastError).toBe("request options: {value: [fixture, detail]}\nretry later");
+});

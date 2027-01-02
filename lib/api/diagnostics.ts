@@ -90,8 +90,11 @@ function diagnosticError(error: unknown): string {
         }
         message = message
             .replace(/(\b(?:proxy-)?authorization[ \t]*[:=][ \t]*(?:bearer|basic)[ \t]+)[^\s,;]+/gi, "$1[REDACTED]")
+            // Unquoted diagnostic assignments can also contain containers,
+            // unterminated quoted values or indented block values. Preserve
+            // ordinary complete scalars; fail closed on ambiguous boundaries.
             .replace(
-                /(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s,;]+)/gi,
+                /(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[REDACTED\]|["'[{][\s\S]*|(?:[|>](?:[+-][1-9]?|[1-9][+-]?)?[ \t]*)?(?:(?:\r\n|\r(?!\n)|\n)(?:[ \t]+[^\r\n]*|(?=[\r\n])))+|[^\s,;]+)/gi,
                 "$1[REDACTED]",
             );
     }
