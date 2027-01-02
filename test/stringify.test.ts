@@ -65,4 +65,43 @@ describe("stable typed-array JSON", () => {
             }
         }
     });
+
+    it("serializes cross-realm DataView as ordinary enumerable metadata, never fabricated indices", () => {
+        const local = Object.assign(new DataView(new ArrayBuffer(4)), {label: "fixture", value: 7});
+        const foreign = runInNewContext('Object.assign(new DataView(new ArrayBuffer(4)), {label: "fixture", value: 7})');
+        const expected = '{"view":{"label":"fixture","value":7}}';
+        expect(stringify({view: local})).toBe(expected);
+        expect(stringify({view: foreign})).toBe(expected);
+        expect(stringify({view: runInNewContext("new DataView(new ArrayBuffer(4))")})).toBe('{"view":{}}');
+    });
+
+    it("uses the intrinsic typed-array extent rather than shadowed own length values", () => {
+        for (const ownLength of [0, 1, 5, "fixture", null]) {
+            const values = Object.defineProperty(new Uint8Array([4, 5, 6]), "length", {value: ownLength, enumerable: true});
+            expect(stringify({values})).toBe(JSON.stringify({values}));
+        }
+        const hidden = Object.defineProperty(new Float64Array([Number.NaN, 3]), "length", {value: 0});
+        expect(stringify({hidden})).toBe(JSON.stringify({hidden}));
+        const bigint = Object.defineProperty(new BigInt64Array([-5n, 6n]), "length", {value: 0, enumerable: true});
+        expect(stringify({bigint})).toBe('{"bigint":{"0":"-5","1":"6","length":0}}');
+    });
+
+    it("does not invoke a non-enumerable shadow length getter and reads an enumerable one only as a regular property", () => {
+        const hidden = Object.defineProperty(new Uint8Array([7, 8]), "length", {
+            get() {
+                throw new Error("hidden fixture getter should not run");
+            },
+        });
+        expect(stringify({hidden})).toBe('{"hidden":{"0":7,"1":8}}');
+        let reads = 0;
+        const visible = Object.defineProperty(new Uint8Array([7, 8]), "length", {
+            enumerable: true,
+            get() {
+                reads++;
+                return 1;
+            },
+        });
+        expect(stringify({visible})).toBe('{"visible":{"0":7,"1":8,"length":1}}');
+        expect(reads).toBe(1);
+    });
 });

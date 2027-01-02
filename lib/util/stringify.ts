@@ -35,28 +35,25 @@ function sort(array: string[]) {
     }
 }
 
-function isTypedArray(value: unknown): value is unknown[] {
-    return ArrayBuffer.isView(value) && !(value instanceof DataView);
-}
-
 // The intrinsic tag works across realms and cannot be spoofed by an own
 // Symbol.toStringTag property. Integer typed arrays cannot contain NaN/Infinity.
-const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)?.get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")?.get;
 
-function stringifyTypedArray(array: unknown[]): string {
-    if (array.length === 0) {
+function stringifyTypedArray(array: unknown[], length: number, tag: string): string {
+    if (length === 0) {
         return "";
     }
 
-    if (typeof array[0] === "bigint") {
+    if (tag === "BigInt64Array" || tag === "BigUint64Array") {
         let res = `"0":"${array[0]}"`;
-        for (let i = 1; i < array.length; i++) {
+        for (let i = 1; i < length; i++) {
             res += `,"${i}":"${array[i]}"`;
         }
         return res;
     }
 
-    const tag: unknown = typedArrayTag?.call(array);
     if (
         tag === "Int8Array" ||
         tag === "Uint8Array" ||
@@ -67,7 +64,7 @@ function stringifyTypedArray(array: unknown[]): string {
         tag === "Uint32Array"
     ) {
         let res = `"0":${array[0]}`;
-        for (let i = 1; i < array.length; i++) {
+        for (let i = 1; i < length; i++) {
             res += `,"${i}":${array[i]}`;
         }
         return res;
@@ -77,7 +74,7 @@ function stringifyTypedArray(array: unknown[]): string {
     // Infinity, neither of which is a valid JSON number.
     const first = array[0];
     let res = `"0":${Number.isFinite(first) ? first : "null"}`;
-    for (let i = 1; i < array.length; i++) {
+    for (let i = 1; i < length; i++) {
         const value = array[i];
         res += `,"${i}":${Number.isFinite(value) ? value : "null"}`;
     }
@@ -146,12 +143,24 @@ function stringifySimple(key: string, value: unknown, stack: unknown[]): string 
             let separator = "";
             let propsToStringify = keysLength;
 
-            if (isTypedArray(value)) {
-                res += stringifyTypedArray(value);
-                keys = keys.slice(value.length);
-                propsToStringify -= value.length;
-                // Only separate from something that was actually written.
-                separator = value.length > 0 ? "," : "";
+            if (ArrayBuffer.isView(value)) {
+                // The intrinsic tag also distinguishes DataView across
+                // realms. Never use a shadowed own length to fabricate
+                // indices, omit metadata or invoke a hidden getter.
+                const tag: unknown = typedArrayTag?.call(value);
+                if (typeof tag === "string") {
+                    const length: unknown = typedArrayLength?.call(value);
+                    // A resizable buffer's extent may differ from the key
+                    // snapshot. Only use the numeric fast path when the
+                    // observed keys contain that consecutive prefix.
+                    if (typeof length === "number" && length <= keysLength && (length === 0 || keys[length - 1] === String(length - 1))) {
+                        res += stringifyTypedArray(value as unknown as unknown[], length, tag);
+                        keys = keys.slice(length);
+                        propsToStringify -= length;
+                        // Only separate from something actually written.
+                        separator = length > 0 ? "," : "";
+                    }
+                }
             }
 
             sort(keys);
