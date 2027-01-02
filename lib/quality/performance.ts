@@ -85,36 +85,83 @@ export function createPerformancePlan(): PerformancePlan {
 
 /** 기록된 latency 표본으로 nearest-rank p50/p95/p99를 계산한다. */
 export function summarizeLatency(samples: ReadonlyArray<number>): LatencySummary {
-    if (samples.length === 0) throw new Error("latency samples must be finite non-negative numbers");
-    // Validate every sample even if its order permits a direct read. Native
-    // Float64Array numeric sorting avoids a JS comparator on large unsorted
-    // inputs. Retain the original stable zero ordering for -0.
-    const useTypedSort = samples.length >= 1024;
-    let ordered = true;
-    let hasNegativeZero = false;
+    const sampleCount = samples.length;
+    if (sampleCount === 0) throw new Error("latency samples must be finite non-negative numbers");
+    const rank50 = Math.ceil(sampleCount * 0.5) - 1;
+    const rank95 = Math.ceil(sampleCount * 0.95) - 1;
+    const rank99 = Math.ceil(sampleCount * 0.99) - 1;
+    let nextRank = rank50;
+    let p50 = 0;
+    let p95 = 0;
+    let p99 = 0;
     let previous = Number.NEGATIVE_INFINITY;
-    for (let index = 0; index < samples.length; index++) {
-        // Indexed access also rejects holes in a sparse array.
+
+    // An ordered input requires no copy or later property access: capture
+    // the requested ranks during the same validation pass.
+    for (let index = 0; index < sampleCount; index++) {
         const value = samples[index];
         if (!Number.isFinite(value) || value < 0) throw new Error("latency samples must be finite non-negative numbers");
-        if (ordered && value < previous) ordered = false;
+        if (value < previous) return summarizeUnorderedLatency(samples, sampleCount, rank50, rank95, rank99);
         previous = value;
-        if (useTypedSort && value === 0 && Object.is(value, -0)) hasNegativeZero = true;
+        if (index === nextRank) {
+            if (index === rank50) p50 = value;
+            if (index === rank95) p95 = value;
+            if (index === rank99) p99 = value;
+            nextRank = index < rank95 ? rank95 : rank99;
+        }
+    }
+    return {sampleCount, unit: "ms", p50, p95, p99};
+}
+
+function summarizeUnorderedLatency(
+    samples: ReadonlyArray<number>,
+    sampleCount: number,
+    rank50: number,
+    rank95: number,
+    rank99: number,
+): LatencySummary {
+    // After detecting disorder, capture a bounded final snapshot and
+    // validate the values that will actually be sorted. An accessor can
+    // change between the discovery pass and snapshot; never sort unchecked
+    // replacement values. Sparse arrays likewise fail validation.
+    if (sampleCount < 1024) {
+        const sorted = new Array<number>(sampleCount);
+        for (let index = 0; index < sampleCount; index++) {
+            const value = samples[index];
+            if (!Number.isFinite(value) || value < 0) throw new Error("latency samples must be finite non-negative numbers");
+            sorted[index] = value;
+        }
+        sorted.sort((left, right) => left - right);
+        return {sampleCount, unit: "ms", p50: sorted[rank50], p95: sorted[rank95], p99: sorted[rank99]};
     }
 
-    const sorted = ordered
-        ? samples
-        : useTypedSort && !hasNegativeZero
-          ? Float64Array.from(samples).sort()
-          : [...samples].sort((left, right) => left - right);
-    const percentile = (ratio: number): number => sorted[Math.max(0, Math.ceil(sorted.length * ratio) - 1)];
-
+    const sorted = new Float64Array(sampleCount);
+    let zeros = 0;
+    let zero50 = 0;
+    let zero95 = 0;
+    let zero99 = 0;
+    for (let index = 0; index < sampleCount; index++) {
+        const value = samples[index];
+        if (!Number.isFinite(value) || value < 0) throw new Error("latency samples must be finite non-negative numbers");
+        sorted[index] = value;
+        if (value === 0) {
+            // Stable numeric Array.sort preserves the input ordering of
+            // +0/-0, whereas native Float64Array.sort orders -0 first.
+            // All valid samples are non-negative. Zeros occupy the first
+            // ranks, so preserve their observed signs at just those ranks.
+            if (zeros === rank50) zero50 = value;
+            if (zeros === rank95) zero95 = value;
+            if (zeros === rank99) zero99 = value;
+            zeros++;
+        }
+    }
+    sorted.sort();
     return {
-        sampleCount: sorted.length,
+        sampleCount,
         unit: "ms",
-        p50: percentile(0.5),
-        p95: percentile(0.95),
-        p99: percentile(0.99),
+        p50: rank50 < zeros ? zero50 : sorted[rank50],
+        p95: rank95 < zeros ? zero95 : sorted[rank95],
+        p99: rank99 < zeros ? zero99 : sorted[rank99],
     };
 }
 

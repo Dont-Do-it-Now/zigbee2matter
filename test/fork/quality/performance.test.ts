@@ -240,4 +240,55 @@ describe("T070 performance contract", () => {
             expect(Math.abs((mean ?? 0) / Number.MAX_VALUE - expected)).toBeLessThan(2e-15);
         }
     });
+
+    it("uses exactly the already-validated observations for ordered nearest ranks", () => {
+        let reads = 0;
+        const samples = [1, 2, 3];
+        Object.defineProperty(samples, "1", {
+            get() {
+                return ++reads === 1 ? 2 : Number.NaN;
+            },
+        });
+        expect(summarizeLatency(samples)).toEqual({sampleCount: 3, unit: "ms", p50: 2, p95: 3, p99: 3});
+        expect(reads).toBe(1);
+        let singleReads = 0;
+        const single = [0];
+        Object.defineProperty(single, "0", {
+            get() {
+                return ++singleReads === 1 ? -0 : Number.NaN;
+            },
+        });
+        expect(summarizeLatency(single)).toEqual({sampleCount: 1, unit: "ms", p50: -0, p95: -0, p99: -0});
+        expect(singleReads).toBe(1);
+    });
+
+    it("revalidates the actual unordered snapshot rather than sorting changed invalid values", () => {
+        for (const count of [3, 2048]) {
+            let reads = 0;
+            const samples = Array.from({length: count}, (_, i) => i);
+            Object.defineProperty(samples, "0", {
+                get() {
+                    return ++reads === 1 ? 100 : Number.POSITIVE_INFINITY;
+                },
+            });
+            expect(() => summarizeLatency(samples)).toThrow("latency samples must be finite non-negative numbers");
+        }
+    });
+
+    it("retains original zero order at each nearest rank even in large mixed typed-sort workloads", () => {
+        for (const zeroRatio of [0.51, 0.96, 0.995]) {
+            const count = 4096;
+            const zeroCount = Math.ceil(count * zeroRatio);
+            const samples = Array.from({length: count}, (_, i) => (i < zeroCount ? (i % 3 === 0 ? -0 : 0) : (i % 101) + 1));
+            // Force an inversion while retaining the order of both zero signs.
+            const last = samples.pop();
+            if (last === undefined) throw new Error("fixture must be nonempty");
+            samples.splice(0, 0, last);
+            const reference = [...samples].sort((a, b) => a - b);
+            const result = summarizeLatency(samples);
+            expect(Object.is(result.p50, reference[Math.ceil(count * 0.5) - 1])).toBe(true);
+            expect(Object.is(result.p95, reference[Math.ceil(count * 0.95) - 1])).toBe(true);
+            expect(Object.is(result.p99, reference[Math.ceil(count * 0.99) - 1])).toBe(true);
+        }
+    });
 });
