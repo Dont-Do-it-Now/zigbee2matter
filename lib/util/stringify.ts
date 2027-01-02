@@ -39,16 +39,47 @@ function isTypedArray(value: unknown): value is unknown[] {
     return ArrayBuffer.isView(value) && !(value instanceof DataView);
 }
 
+// The intrinsic tag works across realms and cannot be spoofed by an own
+// Symbol.toStringTag property. Integer typed arrays cannot contain NaN/Infinity.
+const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;
+
 function stringifyTypedArray(array: unknown[]): string {
     if (array.length === 0) {
         return "";
     }
 
-    const isBigInt = typeof array[0] === "bigint";
-    let res = `"0":${isBigInt ? `"${array[0]}"` : array[0]}`;
+    if (typeof array[0] === "bigint") {
+        let res = `"0":"${array[0]}"`;
+        for (let i = 1; i < array.length; i++) {
+            res += `,"${i}":"${array[i]}"`;
+        }
+        return res;
+    }
 
+    const tag: unknown = typedArrayTag?.call(array);
+    if (
+        tag === "Int8Array" ||
+        tag === "Uint8Array" ||
+        tag === "Uint8ClampedArray" ||
+        tag === "Int16Array" ||
+        tag === "Uint16Array" ||
+        tag === "Int32Array" ||
+        tag === "Uint32Array"
+    ) {
+        let res = `"0":${array[0]}`;
+        for (let i = 1; i < array.length; i++) {
+            res += `,"${i}":${array[i]}`;
+        }
+        return res;
+    }
+
+    // Match scalar number JSON semantics: Float arrays can hold NaN or
+    // Infinity, neither of which is a valid JSON number.
+    const first = array[0];
+    let res = `"0":${Number.isFinite(first) ? first : "null"}`;
     for (let i = 1; i < array.length; i++) {
-        res += `,"${i}":${isBigInt ? `"${array[i]}"` : array[i]}`;
+        const value = array[i];
+        res += `,"${i}":${Number.isFinite(value) ? value : "null"}`;
     }
 
     return res;
