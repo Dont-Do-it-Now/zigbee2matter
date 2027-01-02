@@ -94,3 +94,60 @@ it("preserves ordinary error details and masks explicit inline assignments", () 
     expect(entries[0]?.lastError).toBe("ordinary\nnext line");
     expect(entries[1]?.lastError).not.toMatch(/fixture value|private-key/);
 });
+
+it("masks quoted structured authorization and cookie headers", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 2, dropped: 0, errors: 1};
+    const fixture =
+        'request failed {"Authorization":"Bearer synthetic-auth","Cookie":"sid=synthetic-cookie","X-API-Key":"synthetic-key","reason":"offline"}';
+    registry.record("fixture", "local", stats, undefined, fixture);
+    const message = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(message).not.toMatch(/synthetic-auth|synthetic-cookie|synthetic-key/);
+    expect(message).toContain('"reason":"offline"');
+});
+
+it("fails closed when the processing cap cuts a URL authority before its userinfo delimiter", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    const fixture = `failed https://synthetic-user:synthetic-secret${"x".repeat(2300)}@example.invalid/path`;
+    registry.record("fixture", "local", stats, undefined, fixture);
+    const message = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(message).not.toMatch(/synthetic-user|synthetic-secret/);
+    expect(message).toContain("[REDACTED]");
+    expect(message.endsWith("…")).toBe(true);
+});
+
+it("preserves ordinary URL paths and removes escaped quoted credentials", () => {
+    const registry = new DiagnosticRegistry();
+    const stats = {queued: 0, dropped: 0, errors: 1};
+    registry.record("path", "local", stats, undefined, `https://example.invalid/${"p".repeat(2300)}`);
+    registry.record(
+        "header",
+        "local",
+        stats,
+        undefined,
+        JSON.stringify({
+            "Proxy-Authorization": 'Basic synthetic"escaped\\value',
+            "Set-Cookie": "sid=synthetic-cookie",
+            reason: "offline",
+        }),
+    );
+    const [path, header] = registry.snapshot(1).consumers;
+    expect(path?.lastError).toContain("https://example.invalid/");
+    expect(header?.lastError).not.toMatch(/synthetic|escaped/);
+    expect(header?.lastError).toContain('"reason":"offline"');
+});
+
+it("fails closed for structured credential arrays rather than exposing their values", () => {
+    const registry = new DiagnosticRegistry();
+    registry.record(
+        "fixture",
+        "local",
+        {queued: 0, dropped: 0, errors: 1},
+        undefined,
+        'request failed {"Set-Cookie":["sid=synthetic-secret","other=synthetic-value"],"reason":"offline"}',
+    );
+    const message = registry.snapshot(1).consumers[0]?.lastError ?? "";
+    expect(message).toContain("request failed");
+    expect(message).not.toMatch(/synthetic-secret|synthetic-value/);
+});

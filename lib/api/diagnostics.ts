@@ -44,6 +44,15 @@ function diagnosticError(error: unknown): string {
     const truncated = message.length > ERROR_INPUT_LIMIT;
     message = safePrefix(message, ERROR_INPUT_LIMIT);
     if (message.includes(":") || message.includes("=")) {
+        if (message.includes('"') || message.includes("'")) {
+            // Credential containers may contain nested or truncated values.
+            // In that case redact the remaining diagnostic rather than
+            // guessing where an untrusted structured value ends.
+            message = message.replace(
+                /(["'](?:proxy-authorization|authorization|cookie|set-cookie|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)["'][ \t]*:[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[[{][\s\S]*)/gi,
+                '$1"[REDACTED]"',
+            );
+        }
         message = message
             .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
             .replace(
@@ -56,6 +65,9 @@ function diagnosticError(error: unknown): string {
                 "$1[REDACTED]",
             );
     }
+    // If the bounded prefix ends inside a URL authority, the unseen text
+    // may contain the userinfo delimiter. Do not display a partial authority.
+    if (truncated && message.includes("://")) message = message.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*$/gi, "$1[REDACTED]");
     if (truncated || message.length > ERROR_MESSAGE_LIMIT) return `${safePrefix(message, ERROR_MESSAGE_LIMIT - 1)}…`;
     return message;
 }
